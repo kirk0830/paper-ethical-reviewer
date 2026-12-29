@@ -80,11 +80,12 @@
 - **TASK-022**：受约束子进程沙箱（python -I -E + Job Object + 护栏 + sha256 缓存）包裹核心 + 集成测试。
 - **TASK-024**：候选序列提取框架 + SI/数据文件直读（xlsx/csv/txt，openpyxl）→ 零转录误差通道 + 提取 schema + 测试。
 - **TASK-025**：PDF 数值提取（文本层表格双通道对表 + 矢量层 spike/实现，pypdfium2 API 验证，备选 pdfminer.six/pypdf）。
-- **TASK-027**：披露检测 + 分级 + 报告扩展 + pipeline stage 集成 + config/CLI/env（默认关闭）。**须同步更新 TASK-023 的 PDF-only 提示**：集成 SI 直读后，区分「主审查仅支持 PDF（Word 等 SI 请先转 PDF）」与「可选数值取证可直读 xlsx/csv/txt 补充材料」，不再 blanket 声称仅支持 PDF（用户 2026-12-29 指出）。
-- **TASK-028**：视觉端点配置 + VLM 兜底转录通道（k=3 自一致 + 跨通道，封顶 B 级）。
-- **TASK-029**：桌面壳 UI（启用开关、视觉配置、证据展示）+ 证书扩展（可选）。
+- **TASK-027**：取证配置与发现接入——ForensicsConfig（enabled/seed_budget/time_budget/vision）+ CLI `--forensics` + `config set forensics.*` + env_overrides `PAPER_REVIEW_FORENSICS_*` + discover 扩展发现 SI 数据文件（xlsx/csv/txt，role=si，不破坏 PDF 主流程）。
+- **TASK-028**：取证 pipeline stage 编排——acquire（SI+PDF 表+矢量）→ 沙箱重放 → 分级 → 合并 issues（category=rng_seed_replay，复用 evidence_grade）+ 披露检测（正则先行，LLM 问答可后续）+ 报告复现包（replay.py+compare.csv）+ **更新 TASK-023 PDF-only 提示**（区分主审查仍需 PDF 与可选取证可直读 xlsx/csv/txt SI，用户 2026-12-29 指出）。默认关闭。
+- **TASK-029**：视觉端点配置 + VLM 兜底转录通道（k=3 自一致 + 跨通道，封顶 B 级）。
+- **TASK-030**：桌面壳 UI（启用开关、视觉配置、证据展示）+ 证书扩展（可选）。
 
-> 注：TASK-023（教程网址 + PDF-only 提示）与 TASK-026（提示板块 + 按钮门控，ADR-0012）为插入的非取证前端卡；提取阶段拆为 024（SI 直读）与 025（PDF 通道，矢量 spike 已证可行）；取证后续卡号顺延为 027–029。
+> 注：TASK-023（教程网址 + PDF-only 提示）与 TASK-026（提示板块 + 按钮门控，ADR-0012）为插入的非取证前端卡；提取拆 024（SI）/025（PDF，矢量 spike 已证可行）；集成拆 027（配置与发现）/028（stage 编排）以降核心 pipeline 改动风险；取证后续卡号 027–030。
 
 ## 备选方案
 

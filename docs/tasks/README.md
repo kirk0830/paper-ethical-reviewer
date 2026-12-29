@@ -50,3 +50,4 @@
 | [TASK-024](TASK-024-forensics-si-acquisition.md) | 取证数值提取框架 + SI/数据文件直读（xlsx/csv/txt，openpyxl） | TASK-021、022 | Accepted |
 | [TASK-025](TASK-025-forensics-pdf-acquisition.md) | 取证 PDF 数值提取（文本层表格双通道 + 矢量层 spike） | TASK-024 | Accepted |
 | [TASK-026](TASK-026-frontend-tips-panel-gating.md) | 前端：提示板块独立承载消息栏 + 运行按钮就绪门控（ADR-0012） | TASK-020、023 | Accepted |
+| [TASK-027](TASK-027-forensics-config-discover.md) | 取证配置与发现接入（ForensicsConfig + CLI/env + discover SI 数据文件） | TASK-024、025 | In Progress |
