@@ -1,6 +1,6 @@
 # TASK-019: 前端——OCR 设置节、证书导入/卸载与锁定、API 配置教程三 tab
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-018（Rust 新 Settings/命令）、TASK-015
 - 设计依据：`docs/adr/0009-certificate-ocr-config-tutorials.md` §2§4§5；ADR-0007 视觉基线；`docs/research/ocr-options.md`（教程事实）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -67,4 +67,4 @@ build/cargo/fmt ✓；浏览器实测：OCR 节渲染、导入证书→锁定显
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长复跑：`npm run build` ✓（index.html 30.31 kB / CSS 26.46 kB / JS 140.95 kB）、`cargo test` 40 passed ✓、`cargo fmt --check` ✓、dist 无 mock 残留 ✓；git status 仅 5 前端文件。types.ts 增 OcrConfig/MineruCred/PaddleCred/cert_installed/OCR_MODES/PROVIDERS ✓。代码审阅：applyLockedField（disabled+is-locked+value=「已通过证书进行配置」，解锁恢复 type/真值）、applyCertState（badge/导入/卸载可见性+hint）、save 锁定字段以 currentSettings 证书值为准不覆盖、import（openDialog .cert→invoke→刷新+toast+焦点）、uninstall（window.confirm 明确文案→invoke→保留值解锁+toast）、教程模态三 tab+panels+方向键+独立焦点陷阱+Esc/遮罩+焦点归还、OCR 节渲染与高级折叠。浏览器结构实测：设置含「服务连接/已添加/OCR 文本化」三节、证书条（导入/卸载/教程链接）、教程模态三 tab 与 LLM/PaddleOCR/MinerU 内容齐全；默认空态模型下拉禁用+红灯「未配置供应商…」live 验证。**未验证项**：019 新增 UI 的点击级交互（浏览器面板当前隐藏，screenshot/ax.click 不可用）；核心运行/设置/联动流程已在 TASK-015 点击级验收；真实窗口由用户运行确认。提交：本次 feat commit。

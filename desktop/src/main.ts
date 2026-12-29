@@ -7,6 +7,7 @@ import {
   CONTEXT_WINDOWS,
   DEFAULT_CONTEXT_WINDOW,
   type ModelEntry,
+  type OcrConfig,
   type RunEventPayload,
   type RunExitPayload,
   type Settings,
@@ -79,6 +80,24 @@ const settingsCloseBtn = byId<HTMLButtonElement>('settings-close-btn');
 const baseUrlInput = byId<HTMLInputElement>('base-url-input');
 const apiKeyInput = byId<HTMLInputElement>('api-key-input');
 const apiKeyToggle = byId<HTMLButtonElement>('api-key-toggle');
+const certBadge = byId<HTMLSpanElement>('cert-badge');
+const certHint = byId<HTMLSpanElement>('cert-hint');
+const certImportBtn = byId<HTMLButtonElement>('cert-import-btn');
+const certUninstallBtn = byId<HTMLButtonElement>('cert-uninstall-btn');
+const settingsTutorialLink = byId<HTMLButtonElement>(
+  'settings-tutorial-link',
+);
+const ocrModeSelect = byId<HTMLSelectElement>('ocr-mode-select');
+const ocrProviderSelect = byId<HTMLSelectElement>('ocr-provider-select');
+const ocrFallbackSelect = byId<HTMLSelectElement>('ocr-fallback-select');
+const mineruTokenInput = byId<HTMLInputElement>('mineru-token-input');
+const mineruTokenToggle = byId<HTMLButtonElement>('mineru-token-toggle');
+const paddleKeyInput = byId<HTMLInputElement>('paddle-key-input');
+const paddleKeyToggle = byId<HTMLButtonElement>('paddle-key-toggle');
+const paddleUrlInput = byId<HTMLInputElement>('paddle-url-input');
+const paddleModelInput = byId<HTMLInputElement>('paddle-model-input');
+const ocrAdvancedToggle = byId<HTMLButtonElement>('ocr-advanced-toggle');
+const ocrAdvancedPanel = byId<HTMLDivElement>('ocr-advanced-panel');
 const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
 const settingsError = byId<HTMLDivElement>('settings-error');
@@ -99,6 +118,26 @@ const modelFormError = byId<HTMLDivElement>('model-form-error');
 const modelSaveBtn = byId<HTMLButtonElement>('model-save-btn');
 const modelClearBtn = byId<HTMLButtonElement>('model-clear-btn');
 
+const tutorialModal = byId<HTMLDivElement>('tutorial-modal');
+const tutorialCard = tutorialModal.querySelector<HTMLDivElement>('.modal-card');
+const tutorialCloseBtn = byId<HTMLButtonElement>('tutorial-close-btn');
+const tutorialCloseFooterBtn = byId<HTMLButtonElement>(
+  'tutorial-close-footer-btn',
+);
+const tutorialTablist = tutorialModal.querySelector<HTMLDivElement>(
+  '.tutorial-tabs',
+);
+const tutorialTabs: HTMLButtonElement[] = [
+  byId<HTMLButtonElement>('tutorial-tab-llm'),
+  byId<HTMLButtonElement>('tutorial-tab-paddle'),
+  byId<HTMLButtonElement>('tutorial-tab-mineru'),
+];
+const tutorialPanels: HTMLDivElement[] = [
+  byId<HTMLDivElement>('tutorial-panel-llm'),
+  byId<HTMLDivElement>('tutorial-panel-paddle'),
+  byId<HTMLDivElement>('tutorial-panel-mineru'),
+];
+
 // ---------- State ----------
 
 let running = false;
@@ -108,6 +147,10 @@ let currentReportDir = '';
 
 let currentSettings: Settings | null = null;
 let settingsOpener: HTMLElement | null = null;
+let certLocked = false;
+
+let tutorialOpener: HTMLElement | null = null;
+let activeTutorialTab = 0;
 
 let modalModels: ModelEntry[] = [];
 let modalSelectedModel = '';
@@ -320,6 +363,18 @@ function cloneSettings(value: Settings): Settings {
     selected_model: value.selected_model,
     selected_effort: value.selected_effort,
     selected_context_window: value.selected_context_window,
+    ocr: {
+      mode: value.ocr.mode,
+      cloud_provider: value.ocr.cloud_provider,
+      fallback_provider: value.ocr.fallback_provider,
+      mineru: { token: value.ocr.mineru.token },
+      paddleocr: {
+        api_key: value.ocr.paddleocr.api_key,
+        url: value.ocr.paddleocr.url,
+        model: value.ocr.paddleocr.model,
+      },
+    },
+    cert_installed: value.cert_installed,
   };
 }
 
@@ -1014,12 +1069,88 @@ function hideModelFormError(): void {
   modelFormError.hidden = true;
 }
 
-function updateApiKeyToggle(): void {
-  const visible = apiKeyInput.type === 'text';
+const LOCKED_TEXT = '已通过证书进行配置';
+
+function updateSecretToggle(
+  input: HTMLInputElement,
+  button: HTMLButtonElement,
+): void {
+  const visible = input.type === 'text';
   const label = visible ? '隐藏密钥' : '显示密钥';
-  apiKeyToggle.innerHTML = icon(visible ? 'eyeOff' : 'eye', 16);
-  apiKeyToggle.setAttribute('aria-label', label);
-  apiKeyToggle.title = label;
+  button.innerHTML = icon(visible ? 'eyeOff' : 'eye', 16);
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function updateApiKeyToggle(): void {
+  updateSecretToggle(apiKeyInput, apiKeyToggle);
+  updateSecretToggle(mineruTokenInput, mineruTokenToggle);
+  updateSecretToggle(paddleKeyInput, paddleKeyToggle);
+}
+
+function setOcrAdvancedExpanded(expanded: boolean): void {
+  ocrAdvancedPanel.hidden = !expanded;
+  ocrAdvancedToggle.setAttribute('aria-expanded', String(expanded));
+}
+
+function applyLockedField(
+  input: HTMLInputElement,
+  locked: boolean,
+  value: string,
+  unlockedType: 'text' | 'password',
+): void {
+  input.disabled = locked;
+  input.classList.toggle('is-locked', locked);
+  if (locked) {
+    input.type = 'text';
+    input.value = LOCKED_TEXT;
+  } else {
+    input.type = unlockedType;
+    input.value = value;
+  }
+}
+
+function applyCertState(settings: Settings): void {
+  certLocked = settings.cert_installed;
+  certBadge.hidden = !certLocked;
+  certImportBtn.hidden = certLocked;
+  certUninstallBtn.hidden = !certLocked;
+  certHint.textContent = certLocked
+    ? '已通过证书进行配置；如需手动修改，请先卸载证书。'
+    : '导入分发的 .cert 证书可自动完成 LLM 与 OCR 配置。';
+  applyLockedField(baseUrlInput, certLocked, settings.base_url, 'text');
+  applyLockedField(apiKeyInput, certLocked, settings.api_key, 'password');
+  applyLockedField(
+    mineruTokenInput,
+    certLocked,
+    settings.ocr.mineru.token,
+    'password',
+  );
+  applyLockedField(
+    paddleKeyInput,
+    certLocked,
+    settings.ocr.paddleocr.api_key,
+    'password',
+  );
+  applyLockedField(
+    paddleUrlInput,
+    certLocked,
+    settings.ocr.paddleocr.url,
+    'text',
+  );
+  applyLockedField(
+    paddleModelInput,
+    certLocked,
+    settings.ocr.paddleocr.model,
+    'text',
+  );
+  apiKeyToggle.disabled = certLocked;
+  mineruTokenToggle.disabled = certLocked;
+  paddleKeyToggle.disabled = certLocked;
+  updateApiKeyToggle();
+  ocrModeSelect.value = settings.ocr.mode;
+  ocrProviderSelect.value = settings.ocr.cloud_provider;
+  ocrFallbackSelect.value = settings.ocr.fallback_provider;
 }
 
 function createPills(values: string[], emptyText: string): HTMLElement {
@@ -1255,6 +1386,55 @@ function saveModelForm(): void {
   closeModelModal();
 }
 
+function applySettingsToModal(settings: Settings): void {
+  currentSettings = settings;
+  modalModels = settings.models.map(cloneModelEntry);
+  modalSelectedModel = settings.selected_model;
+  modalSelectedEffort = settings.selected_effort;
+  modalSelectedContext = settings.selected_context_window;
+  renderModelsTable();
+  applyCertState(settings);
+  renderHomeControls();
+  updateGlobalStatus();
+}
+
+function buildSettingsFromModal(): Settings {
+  const base = currentSettings;
+  const locked = certLocked && base !== null;
+  const baseOcr = base?.ocr;
+  const ocr: OcrConfig = {
+    mode: ocrModeSelect.value,
+    cloud_provider: ocrProviderSelect.value,
+    fallback_provider: ocrFallbackSelect.value,
+    mineru: {
+      token: locked
+        ? (baseOcr?.mineru.token ?? '')
+        : mineruTokenInput.value,
+    },
+    paddleocr: {
+      api_key: locked
+        ? (baseOcr?.paddleocr.api_key ?? '')
+        : paddleKeyInput.value,
+      url: locked
+        ? (baseOcr?.paddleocr.url ?? '')
+        : paddleUrlInput.value.trim(),
+      model: locked
+        ? (baseOcr?.paddleocr.model ?? '')
+        : paddleModelInput.value.trim(),
+    },
+  };
+  return {
+    base_url: locked ? (base?.base_url ?? '') : baseUrlInput.value.trim(),
+    api_key: locked ? (base?.api_key ?? '') : apiKeyInput.value,
+    models: modalModels.map(cloneModelEntry),
+    selected_model: modalSelectedModel,
+    selected_effort: modalSelectedEffort,
+    selected_context_window: modalSelectedContext,
+    ocr,
+    cert_installed: base?.cert_installed ?? false,
+  };
+}
+
 async function openSettings(): Promise<void> {
   if (!settingsModal.hidden) {
     return;
@@ -1262,25 +1442,22 @@ async function openSettings(): Promise<void> {
   hideSettingsError();
   try {
     const settings = await invoke<Settings>('get_settings');
-    currentSettings = settings;
-    baseUrlInput.value = settings.base_url;
-    apiKeyInput.value = settings.api_key;
-    apiKeyInput.type = 'password';
-    updateApiKeyToggle();
-    modalModels = settings.models.map(cloneModelEntry);
-    modalSelectedModel = settings.selected_model;
-    modalSelectedEffort = settings.selected_effort;
-    modalSelectedContext = settings.selected_context_window;
-    renderModelsTable();
+    applySettingsToModal(settings);
+    setOcrAdvancedExpanded(
+      settings.ocr.paddleocr.url.length > 0 ||
+        settings.ocr.paddleocr.model.length > 0,
+    );
     modelModal.hidden = true;
-    renderHomeControls();
-    updateGlobalStatus();
     settingsOpener =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : settingsBtn;
     settingsModal.hidden = false;
-    baseUrlInput.focus();
+    if (certLocked) {
+      certUninstallBtn.focus();
+    } else {
+      baseUrlInput.focus();
+    }
   } catch (error) {
     const message = errorMessage(error);
     setStatusLine(`读取设置失败：${message}`);
@@ -1291,8 +1468,15 @@ async function openSettings(): Promise<void> {
 function closeSettings(): void {
   modelModal.hidden = true;
   editingModelName = null;
+  tutorialModal.hidden = true;
+  tutorialOpener = null;
+  baseUrlInput.value = '';
   apiKeyInput.value = '';
+  mineruTokenInput.value = '';
+  paddleKeyInput.value = '';
   apiKeyInput.type = 'password';
+  mineruTokenInput.type = 'password';
+  paddleKeyInput.type = 'password';
   updateApiKeyToggle();
   hideSettingsError();
   settingsModal.hidden = true;
@@ -1301,16 +1485,62 @@ function closeSettings(): void {
   opener.focus();
 }
 
+async function handleImportCertificate(): Promise<void> {
+  hideSettingsError();
+  try {
+    const selected = await openDialog({
+      multiple: false,
+      filters: [{ name: '证书文件', extensions: ['cert'] }],
+    });
+    if (selected === null) {
+      return;
+    }
+    certImportBtn.disabled = true;
+    const updated = await invoke<Settings>('import_certificate', {
+      path: selected,
+    });
+    applySettingsToModal(updated);
+    showToast('证书已导入', 'success');
+    appendLog('[证书] 已导入证书，配置已锁定');
+    certUninstallBtn.focus();
+  } catch (error) {
+    const message = errorMessage(error);
+    showSettingsError(`导入证书失败：${message}`);
+    showToast(`导入证书失败：${message}`, 'error');
+    appendLog(`[错误] 导入证书失败：${message}`);
+  } finally {
+    certImportBtn.disabled = false;
+  }
+}
+
+async function handleUninstallCertificate(): Promise<void> {
+  hideSettingsError();
+  const confirmed = window.confirm(
+    '确定卸载证书吗？卸载后将解除配置锁定，当前配置值会保留为可编辑草稿。',
+  );
+  if (!confirmed) {
+    return;
+  }
+  try {
+    certUninstallBtn.disabled = true;
+    const updated = await invoke<Settings>('uninstall_certificate');
+    applySettingsToModal(updated);
+    showToast('证书已卸载，当前值已保留为可编辑草稿', 'success');
+    appendLog('[证书] 已卸载证书，配置已解锁');
+    baseUrlInput.focus();
+  } catch (error) {
+    const message = errorMessage(error);
+    showSettingsError(`卸载证书失败：${message}`);
+    showToast(`卸载证书失败：${message}`, 'error');
+    appendLog(`[错误] 卸载证书失败：${message}`);
+  } finally {
+    certUninstallBtn.disabled = false;
+  }
+}
+
 async function saveSettings(): Promise<void> {
   hideSettingsError();
-  const settings: Settings = {
-    base_url: baseUrlInput.value.trim(),
-    api_key: apiKeyInput.value,
-    models: modalModels.map(cloneModelEntry),
-    selected_model: modalSelectedModel,
-    selected_effort: modalSelectedEffort,
-    selected_context_window: modalSelectedContext,
-  };
+  const settings = buildSettingsFromModal();
   settingsSaveBtn.disabled = true;
   settingsSaveBtn.classList.add('is-loading');
   if (saveSpinner !== null) {
@@ -1335,6 +1565,46 @@ async function saveSettings(): Promise<void> {
       saveSpinner.hidden = true;
     }
   }
+}
+
+// ---------- Tutorial modal ----------
+
+function activateTutorialTab(index: number, focus = false): void {
+  const count = tutorialTabs.length;
+  const next = ((index % count) + count) % count;
+  activeTutorialTab = next;
+  tutorialTabs.forEach((tab, tabIndex) => {
+    const active = tabIndex === next;
+    tab.classList.toggle('tutorial-tab--active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  tutorialPanels.forEach((panel, panelIndex) => {
+    panel.hidden = panelIndex !== next;
+  });
+  if (focus) {
+    tutorialTabs[next].focus();
+  }
+}
+
+function openTutorial(): void {
+  tutorialOpener =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : settingsTutorialLink;
+  activateTutorialTab(0);
+  tutorialModal.hidden = false;
+  tutorialTabs[activeTutorialTab].focus();
+}
+
+function closeTutorial(): void {
+  if (tutorialModal.hidden) {
+    return;
+  }
+  tutorialModal.hidden = true;
+  const opener = tutorialOpener ?? settingsTutorialLink;
+  tutorialOpener = null;
+  opener.focus();
 }
 
 // ---------- Event wiring ----------
@@ -1483,6 +1753,79 @@ function wireEvents(): void {
     apiKeyInput.type = apiKeyInput.type === 'password' ? 'text' : 'password';
     updateApiKeyToggle();
   });
+  mineruTokenToggle.addEventListener('click', () => {
+    mineruTokenInput.type =
+      mineruTokenInput.type === 'password' ? 'text' : 'password';
+    updateApiKeyToggle();
+  });
+  paddleKeyToggle.addEventListener('click', () => {
+    paddleKeyInput.type =
+      paddleKeyInput.type === 'password' ? 'text' : 'password';
+    updateApiKeyToggle();
+  });
+  ocrAdvancedToggle.addEventListener('click', () => {
+    const expanded = ocrAdvancedToggle.getAttribute('aria-expanded') === 'true';
+    setOcrAdvancedExpanded(!expanded);
+  });
+
+  certImportBtn.addEventListener('click', () => {
+    void handleImportCertificate();
+  });
+  certUninstallBtn.addEventListener('click', () => {
+    void handleUninstallCertificate();
+  });
+
+  settingsTutorialLink.addEventListener('click', () => {
+    openTutorial();
+  });
+  tutorialCloseBtn.addEventListener('click', () => {
+    closeTutorial();
+  });
+  tutorialCloseFooterBtn.addEventListener('click', () => {
+    closeTutorial();
+  });
+  tutorialModal.addEventListener('click', (event) => {
+    if (event.target === tutorialModal) {
+      closeTutorial();
+    }
+  });
+  tutorialModal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeTutorial();
+      return;
+    }
+    if (tutorialCard !== null) {
+      trapFocus(tutorialCard, event);
+    }
+  });
+  tutorialTabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      activateTutorialTab(index);
+    });
+  });
+  tutorialTablist?.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (
+      key !== 'ArrowLeft' &&
+      key !== 'ArrowRight' &&
+      key !== 'Home' &&
+      key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (key === 'Home') {
+      activateTutorialTab(0, true);
+    } else if (key === 'End') {
+      activateTutorialTab(tutorialTabs.length - 1, true);
+    } else if (key === 'ArrowLeft') {
+      activateTutorialTab(activeTutorialTab - 1, true);
+    } else {
+      activateTutorialTab(activeTutorialTab + 1, true);
+    }
+  });
 
   addModelBtn.addEventListener('click', () => {
     openModelModal(null);
@@ -1562,7 +1905,10 @@ async function init(): Promise<void> {
   initTheme();
   settingsCloseBtn.innerHTML = icon('x', 16);
   modelModalCloseBtn.innerHTML = icon('x', 16);
+  tutorialCloseBtn.innerHTML = icon('x', 16);
   copyReportBtn.innerHTML = icon('copy', 16);
+  updateApiKeyToggle();
+  activateTutorialTab(0);
   logEmpty.hidden = false;
   setBadge('idle');
   resetSteps('review');

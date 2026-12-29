@@ -10,13 +10,56 @@ import {
   ALL_EFFORTS,
   CONTEXT_WINDOWS,
   DEFAULT_CONTEXT_WINDOW,
+  OCR_MODES,
+  PROVIDERS,
   type ModelEntry,
+  type OcrConfig,
   type Settings,
 } from './types';
 
 const MOCK_PAPER_ID = 'demo-paper-0001';
 const MOCK_REPORT_DIR = 'D:\\Downloads\\reports\\demo-paper-0001';
 const MOCK_FILE = 'sample-paper.pdf';
+const MOCK_CERT_FILE = 'D:\\Downloads\\paper-review-config.cert';
+
+function defaultOcr(): OcrConfig {
+  return {
+    mode: 'auto',
+    cloud_provider: 'mineru',
+    fallback_provider: 'paddleocr',
+    mineru: { token: '' },
+    paddleocr: { api_key: '', url: '', model: '' },
+  };
+}
+
+function certSettings(): Settings {
+  return {
+    base_url: 'https://api.deepseek.com/v1',
+    api_key: 'sk-demo-certificate-key',
+    models: [
+      {
+        name: 'DeepSeek-V4.1-Flash-1214',
+        efforts: [...ALL_EFFORTS],
+        context_windows: [...CONTEXT_WINDOWS],
+      },
+    ],
+    selected_model: 'DeepSeek-V4.1-Flash-1214',
+    selected_effort: '',
+    selected_context_window: DEFAULT_CONTEXT_WINDOW,
+    ocr: {
+      mode: 'auto',
+      cloud_provider: 'mineru',
+      fallback_provider: 'paddleocr',
+      mineru: { token: 'demo-mineru-token' },
+      paddleocr: {
+        api_key: 'demo-paddleocr-key',
+        url: 'https://demo.paddleocr.local',
+        model: 'PaddleOCR-VL',
+      },
+    },
+    cert_installed: true,
+  };
+}
 
 type Listener = (payload: unknown) => void;
 
@@ -28,16 +71,12 @@ let cancelled = false;
 let settings: Settings = {
   base_url: '',
   api_key: '',
-  models: [
-    {
-      name: 'DeepSeek-V4.1-Flash-1214',
-      efforts: [...ALL_EFFORTS],
-      context_windows: [...CONTEXT_WINDOWS],
-    },
-  ],
-  selected_model: 'DeepSeek-V4.1-Flash-1214',
+  models: [],
+  selected_model: '',
   selected_effort: '',
-  selected_context_window: DEFAULT_CONTEXT_WINDOW,
+  selected_context_window: '',
+  ocr: defaultOcr(),
+  cert_installed: false,
 };
 
 function cloneSettings(value: Settings): Settings {
@@ -52,6 +91,42 @@ function cloneSettings(value: Settings): Settings {
     selected_model: value.selected_model,
     selected_effort: value.selected_effort,
     selected_context_window: value.selected_context_window,
+    ocr: {
+      mode: value.ocr.mode,
+      cloud_provider: value.ocr.cloud_provider,
+      fallback_provider: value.ocr.fallback_provider,
+      mineru: { token: value.ocr.mineru.token },
+      paddleocr: {
+        api_key: value.ocr.paddleocr.api_key,
+        url: value.ocr.paddleocr.url,
+        model: value.ocr.paddleocr.model,
+      },
+    },
+    cert_installed: value.cert_installed,
+  };
+}
+
+function validateOcr(input: OcrConfig | undefined): OcrConfig {
+  const raw = input ?? defaultOcr();
+  const mode = OCR_MODES.includes(raw.mode) ? raw.mode : 'auto';
+  const cloud = PROVIDERS.includes(raw.cloud_provider)
+    ? raw.cloud_provider
+    : 'mineru';
+  const fallbackRaw = raw.fallback_provider;
+  const fallback =
+    fallbackRaw === '' || PROVIDERS.includes(fallbackRaw)
+      ? fallbackRaw
+      : 'paddleocr';
+  return {
+    mode,
+    cloud_provider: cloud,
+    fallback_provider: fallback,
+    mineru: { token: raw.mineru?.token ?? '' },
+    paddleocr: {
+      api_key: raw.paddleocr?.api_key ?? '',
+      url: (raw.paddleocr?.url ?? '').trim(),
+      model: (raw.paddleocr?.model ?? '').trim(),
+    },
   };
 }
 
@@ -84,6 +159,8 @@ function validateSettings(input: Settings): Settings {
       context_windows: normalizeContextWindows(entry.context_windows ?? []),
     });
   }
+  const ocr = validateOcr(input.ocr);
+  const certInstalled = Boolean(input.cert_installed);
   if (models.length === 0) {
     return {
       base_url: baseUrl,
@@ -92,6 +169,8 @@ function validateSettings(input: Settings): Settings {
       selected_model: '',
       selected_effort: '',
       selected_context_window: '',
+      ocr,
+      cert_installed: certInstalled,
     };
   }
   const requested = input.selected_model.trim();
@@ -117,6 +196,8 @@ function validateSettings(input: Settings): Settings {
     selected_model: model.name,
     selected_effort: selectedEffort,
     selected_context_window: selectedWindow,
+    ocr,
+    cert_installed: certInstalled,
   };
 }
 
@@ -284,6 +365,20 @@ export async function mockInvoke<T>(
       await delay(250);
       return undefined as T;
     }
+    case 'import_certificate': {
+      const certPath = String(args?.path ?? '').trim();
+      if (certPath.length === 0) {
+        throw new Error('证书文件路径不能为空');
+      }
+      await delay(180);
+      settings = validateSettings(certSettings());
+      return cloneSettings(settings) as T;
+    }
+    case 'uninstall_certificate': {
+      await delay(150);
+      settings.cert_installed = false;
+      return cloneSettings(settings) as T;
+    }
     case 'start_review':
     case 'start_extract': {
       if (running) {
@@ -342,6 +437,13 @@ export async function mockOpen(
   await delay(50);
   if (options.directory === true) {
     return 'D:\\Downloads\\papers';
+  }
+  const wantsCert =
+    options.filters?.some((item) =>
+      item.extensions.some((ext) => ext.toLowerCase() === 'cert'),
+    ) ?? false;
+  if (wantsCert) {
+    return MOCK_CERT_FILE;
   }
   return 'D:\\Downloads\\sample-paper.pdf';
 }

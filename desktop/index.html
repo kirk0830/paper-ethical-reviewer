@@ -47,7 +47,7 @@
               <select id="home-context-select" class="select"></select>
             </div>
             <p id="home-model-hint" class="hint" hidden>
-              请先在设置中添加模型
+              尚未配置模型：请在设置中导入证书或添加模型。
             </p>
           </section>
 
@@ -257,6 +257,44 @@
           <div class="modal-body">
             <div id="settings-error" class="form-error" role="alert" hidden></div>
 
+            <div class="cert-bar" aria-label="配置证书">
+              <div class="cert-bar__info">
+                <span id="cert-badge" class="cert-badge" hidden>
+                  <span data-icon="check" data-icon-size="12"></span>
+                  <span>已导入证书</span>
+                </span>
+                <span id="cert-hint" class="cert-bar__hint"
+                  >导入分发的 .cert 证书可自动完成 LLM 与 OCR 配置。</span
+                >
+              </div>
+              <div class="cert-bar__actions">
+                <button
+                  id="cert-import-btn"
+                  type="button"
+                  class="btn btn--secondary btn--sm"
+                >
+                  <span data-icon="file"></span><span>导入证书</span>
+                </button>
+                <button
+                  id="cert-uninstall-btn"
+                  type="button"
+                  class="btn btn--danger-outline btn--sm"
+                  hidden
+                >
+                  <span data-icon="ban"></span><span>卸载证书</span>
+                </button>
+              </div>
+            </div>
+            <div class="tutorial-link-row">
+              <button
+                id="settings-tutorial-link"
+                type="button"
+                class="link-btn"
+              >
+                没有证书文件？如何配置API？
+              </button>
+            </div>
+
             <section class="form-section">
               <div class="section-head">
                 <h3 class="section-label">服务连接</h3>
@@ -323,6 +361,136 @@
                 </table>
               </div>
             </section>
+
+            <section class="form-section" aria-labelledby="ocr-section-label">
+              <div class="section-head">
+                <h3 id="ocr-section-label" class="section-label">
+                  OCR 文本化
+                </h3>
+                <span class="section-note">PDF 无可用文本层时使用</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="ocr-mode-select">模式</label>
+                <select id="ocr-mode-select" class="select">
+                  <option value="auto">自动（默认）</option>
+                  <option value="always">总是使用云端 OCR</option>
+                  <option value="local">仅本地抽取，不调用云端 OCR</option>
+                </select>
+                <p class="hint">
+                  自动：优先抽取本地文本层，不达标时再走云端 OCR；仅本地适用于扫描件较少或隐私优先场景。
+                </p>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label class="field-label" for="ocr-provider-select"
+                    >主供应商</label
+                  >
+                  <select id="ocr-provider-select" class="select">
+                    <option value="mineru">MinerU</option>
+                    <option value="paddleocr">PaddleOCR</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ocr-fallback-select"
+                    >备用供应商</label
+                  >
+                  <select id="ocr-fallback-select" class="select">
+                    <option value="">不降级</option>
+                    <option value="mineru">MinerU</option>
+                    <option value="paddleocr">PaddleOCR</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="mineru-token-input"
+                  >MinerU Token</label
+                >
+                <div class="input-affordance">
+                  <input
+                    id="mineru-token-input"
+                    class="input"
+                    type="password"
+                    placeholder="粘贴 mineru.net 创建的 API Token"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="mineru-token-toggle"
+                    type="button"
+                    class="icon-btn input-affordance__btn"
+                    aria-label="显示密钥"
+                  ></button>
+                </div>
+                <p class="hint">在 mineru.net「API 管理」创建；加密保存在本机。</p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="paddle-key-input"
+                  >PaddleOCR API Key</label
+                >
+                <div class="input-affordance">
+                  <input
+                    id="paddle-key-input"
+                    class="input"
+                    type="password"
+                    placeholder="粘贴 PaddleOCR 官网/百度 AI Studio 创建的 API Key"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="paddle-key-toggle"
+                    type="button"
+                    class="icon-btn input-affordance__btn"
+                    aria-label="显示密钥"
+                  ></button>
+                </div>
+              </div>
+              <div class="advanced">
+                <button
+                  id="ocr-advanced-toggle"
+                  type="button"
+                  class="advanced__toggle"
+                  aria-expanded="false"
+                  aria-controls="ocr-advanced-panel"
+                >
+                  <span data-icon="chevron"></span><span>高级选项</span>
+                </button>
+                <div
+                  id="ocr-advanced-panel"
+                  class="advanced__panel ocr-advanced"
+                  hidden
+                >
+                  <div class="field">
+                    <label class="field-label" for="paddle-url-input"
+                      >PaddleOCR 服务地址（URL）</label
+                    >
+                    <input
+                      id="paddle-url-input"
+                      class="input"
+                      type="text"
+                      placeholder="留空使用官方默认地址"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="paddle-model-input"
+                      >PaddleOCR 模型名</label
+                    >
+                    <input
+                      id="paddle-model-input"
+                      class="input"
+                      type="text"
+                      placeholder="留空使用官方默认模型"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </div>
+                </div>
+              </div>
+              <p class="hint">
+                MinerU 与 PaddleOCR 均为「提交→轮询→下载」型云 OCR，可互为主备；未配置备用可选「不降级」。
+              </p>
+            </section>
           </div>
           <div class="modal-footer">
             <button id="settings-cancel-btn" type="button" class="btn btn--secondary">
@@ -364,7 +532,7 @@
                 id="model-name-input"
                 class="input"
                 type="text"
-                placeholder="DeepSeek-V4.1-Flash-1214"
+                placeholder="输入模型代号，例如 deepseek-chat"
                 autocomplete="off"
                 spellcheck="false"
               />
@@ -403,6 +571,183 @@
             </button>
             <button id="model-clear-btn" type="button" class="btn btn--secondary">
               清空
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="tutorial-modal"
+        class="modal modal--nested modal--tutorial"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tutorial-title"
+        hidden
+      >
+        <div class="modal-card modal-card--tutorial">
+          <div class="modal-header">
+            <h2 id="tutorial-title" class="modal-title">如何配置 API？</h2>
+            <button
+              id="tutorial-close-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="关闭教程"
+            ></button>
+          </div>
+          <div class="modal-body tutorial-body">
+            <div
+              class="tutorial-tabs"
+              role="tablist"
+              aria-label="API 配置教程"
+            >
+              <button
+                id="tutorial-tab-llm"
+                type="button"
+                class="tutorial-tab tutorial-tab--active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="tutorial-panel-llm"
+                tabindex="0"
+              >
+                以Deepseek为例配置LLM供应商
+              </button>
+              <button
+                id="tutorial-tab-paddle"
+                type="button"
+                class="tutorial-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="tutorial-panel-paddle"
+                tabindex="-1"
+              >
+                PaddleOCR API配置教程
+              </button>
+              <button
+                id="tutorial-tab-mineru"
+                type="button"
+                class="tutorial-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="tutorial-panel-mineru"
+                tabindex="-1"
+              >
+                MinerU API配置教程
+              </button>
+            </div>
+
+            <div
+              id="tutorial-panel-llm"
+              class="tutorial-panel"
+              role="tabpanel"
+              aria-labelledby="tutorial-tab-llm"
+              tabindex="0"
+            >
+              <p>
+                <strong>用途：</strong
+                >论文伦理审查的推理环节需要调用大语言模型服务。本工具支持
+                OpenAI 兼容接口，需要填写服务地址（Base URL）、API Key
+                并添加模型代号。
+              </p>
+              <ol>
+                <li>
+                  以 DeepSeek 为例：打开 DeepSeek 开放平台控制台，注册并登录后在
+                  API Key 页面创建密钥并复制。
+                </li>
+                <li>
+                  在设置页「服务连接」的 Base URL 中填入 OpenAI
+                  兼容接口地址（以服务商控制台文档为准，通常以 /v1 结尾）。
+                </li>
+                <li>将复制的 API Key 粘贴到「API Key」输入框。</li>
+                <li>
+                  在「已添加」中点击「添加模型」，填写模型代号，并按需勾选支持的思考强度与上下文窗口。
+                </li>
+                <li>点击「保存」；如已拿到分发证书，直接导入证书即可免去上述手动填写。</li>
+              </ol>
+              <p class="tutorial-note">
+                其他 OpenAI 兼容供应商同理：按其控制台文档填写 Base URL 与 API
+                Key，并添加对应模型代号即可。
+              </p>
+            </div>
+
+            <div
+              id="tutorial-panel-paddle"
+              class="tutorial-panel"
+              role="tabpanel"
+              aria-labelledby="tutorial-tab-paddle"
+              tabindex="0"
+              hidden
+            >
+              <p>
+                <strong>用途：</strong
+                >当 PDF 缺少可用文本层或本地抽取不达标时，将页面交由云端
+                OCR 识别为结构化文本，再送入模型审查。
+              </p>
+              <p>
+                <strong>开发机构：</strong
+                >百度 PaddlePaddle 生态出品。优点：中文与扫描件识别能力突出，官网
+                API 每日约 20,000 页免费（额度以官方页面为准）。
+              </p>
+              <ol>
+                <li>
+                  访问 PaddleOCR 官网或百度 AI Studio 注册并登录。
+                </li>
+                <li>在控制台创建 API Key 并复制。</li>
+                <li>
+                  在设置页「OCR 文本化」中把主供应商（或备用供应商）选为
+                  PaddleOCR，并粘贴 API Key。
+                </li>
+                <li>
+                  如需自定义服务地址或模型，展开「高级选项」填写 URL 与模型名；默认留空即可。
+                </li>
+                <li>点击「保存」，可用「仅解析文本」验证配置。</li>
+              </ol>
+              <p class="tutorial-note">
+                MinerU 与 PaddleOCR 均为「提交→轮询→下载」型云 OCR，二者可互为主备替代。
+              </p>
+            </div>
+
+            <div
+              id="tutorial-panel-mineru"
+              class="tutorial-panel"
+              role="tabpanel"
+              aria-labelledby="tutorial-tab-mineru"
+              tabindex="0"
+              hidden
+            >
+              <p>
+                <strong>用途：</strong
+                >当 PDF 缺少可用文本层或本地抽取不达标时，将页面交由云端
+                OCR 识别为结构化文本，再送入模型审查。
+              </p>
+              <p>
+                <strong>开发机构：</strong
+                >上海人工智能实验室 / OpenDataLab 出品。优点：学术论文版面、公式与表格解析能力强，扫描件可自动校正；mineru.net
+                每日约 1,000 页高优先级免费额度（额度以官方页面为准）。
+              </p>
+              <ol>
+                <li>访问 mineru.net 注册并登录。</li>
+                <li>进入「API 管理」创建 Token 并复制。</li>
+                <li>
+                  在设置页「OCR 文本化」中把主供应商（或备用供应商）选为
+                  MinerU，并粘贴 Token。
+                </li>
+                <li>点击「保存」，可用「仅解析文本」验证配置。</li>
+              </ol>
+              <p class="tutorial-note">
+                与 PaddleOCR 可互为替代；本工具默认 MinerU 为主、PaddleOCR 为备，可在设置中调整主备与降级策略。
+              </p>
+            </div>
+
+            <p class="tutorial-warn" role="note">
+              <span data-icon="alert" data-icon-size="14"></span>
+              <span
+                >证书文件包含 API 密钥等配置信息，仅限本人或团队内部使用，请勿外传或上传到公共网盘。</span
+              >
+            </p>
+          </div>
+          <div class="modal-footer">
+            <button id="tutorial-close-footer-btn" type="button" class="btn btn--secondary">
+              关闭
             </button>
           </div>
         </div>

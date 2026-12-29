@@ -4,6 +4,24 @@ export interface ModelEntry {
   context_windows: string[];
 }
 
+export interface MineruCred {
+  token: string;
+}
+
+export interface PaddleCred {
+  api_key: string;
+  url: string;
+  model: string;
+}
+
+export interface OcrConfig {
+  mode: string;
+  cloud_provider: string;
+  fallback_provider: string;
+  mineru: MineruCred;
+  paddleocr: PaddleCred;
+}
+
 export interface Settings {
   base_url: string;
   api_key: string;
@@ -11,6 +29,8 @@ export interface Settings {
   selected_model: string;
   selected_effort: string;
   selected_context_window: string;
+  ocr: OcrConfig;
+  cert_installed: boolean;
 }
 
 export interface RunEventPayload {
@@ -35,3 +55,7 @@ export const ALL_EFFORTS: readonly string[] = [
 export const CONTEXT_WINDOWS: readonly string[] = ['200K', '400K', '1M'];
 
 export const DEFAULT_CONTEXT_WINDOW = '400K';
+
+export const OCR_MODES: readonly string[] = ['auto', 'always', 'local'];
+
+export const PROVIDERS: readonly string[] = ['mineru', 'paddleocr'];
