@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# 发布与临时目录（dist 仅保留 README）
+dist/*
+!dist/README.md
+scratch/
+reports/
+*.log
+
+# 环境与密钥
+.env
+.env.*
+*.pem
+*.key
+
+# 系统与 IDE
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# 前端 / 桌面壳（后期引入）
+node_modules/
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+
+# 本地模型权重
+*.onnx
+*.pt
+*.safetensors

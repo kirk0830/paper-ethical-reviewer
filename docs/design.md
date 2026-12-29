@@ -1,0 +1,182 @@
+# 论文伦理审查工具 设计定稿（v1.0）
+
+- 日期：2026-12-29
+- 输入：已发表论文 PDF（正文 + SI，中英文，可能扫描件）
+- 目标用户：课题组内部（Windows 10/11）
+- 参考调研：`docs/research/ocr-options.md`、`docs/research/desktop-packaging.md`
+
+## 1. 总体形态
+
+- Python 3.12+ 单包，CLI 入口 `paper-review`，业务逻辑全部在 CLI。
+- 技术栈：`typer`(CLI)、`httpx`(HTTP)、`pydantic`(模型/校验)、`pypdfium2`(本地 PDF)、`platformdirs`(路径)、`keyring`(凭据管理器)。
+- 后续桌面前端（Tauri 2 + sidecar）：设置页写配置 / 拉起并监控 CLI / 渲染报告，不复制业务逻辑。
+- 执行顺序：先 CLI 跑通 → 再 Tauri 壳 → 再打包分发。
+
+## 2. 处理流程（单篇）
+
+```
+输入路径 → 发现/分组(discover) → 每 PDF 文本化(extract + sha256 缓存)
+        → 拼装上下文(正文+SI, 文档分隔 + 页码锚点) → LLM 审查(single 或 map-reduce)
+        → reports/<paper-id>/report.md + report.json + llm_raw.txt
+```
+
+## 3. 输入分组规则
+
+`paper-review review <paths...>`
+
+| 输入 | 解释 |
+|---|---|
+| 单个 PDF | 一篇论文 |
+| 多个 PDF（多次参数或一次给多个） | 视为同一篇的正文 + SI；文件名含 `si / supporting / supplementary / 补充` → 角色 SI，其余第一份为正文，其余为 SI |
+| 文件夹，直接含 PDF（平铺） | 一篇论文（全部 PDF） |
+| 文件夹，无直接 PDF，仅二级子文件夹含 PDF | 批处理：每个子文件夹一篇，串行循环；`--batch` 可显式强制此模式 |
+| 混合（既有 PDF 又有子文件夹）/ 更深嵌套 / 无 PDF | 报错退出 |
+
+- PDF 内容相同（sha256 相同）自动去重。
+- paper-id = 文件夹名（或正文文件名 stem，做文件名安全化） + `_` + 正文 sha256 前 8 位。
+
+## 4. 文本化（OCR 层）
+
+统一接口：`extract(pdf_path) -> Document(markdown, pages, meta)`。Markdown 中每页插锚点 `<!-- page: N -->`。
+
+### 4.1 模式 `ocr.mode`
+
+- `auto`（默认）：先本地 `pypdfium2` 直提文本层并做版面重排（双栏按坐标分栏）。
+  - 逐页质量检测：有效字符数阈值、乱码/替换字符比例；**任一项不合格 → 整份 PDF 走云端 OCR**。
+- `always`：全部走云端 OCR（高保真解析）。
+- `local`：只用本地直提，不联网 OCR。
+
+### 4.2 云端 OCR 后端（可切换，主备有序）
+
+- 主：**MinerU.net 精准解析 API**（Bearer token；异步提交→轮询→下载 zip；取 `full.md` + `content_list.json`；`is_ocr=true`）。
+  - 限制：单文件 ≤200 页 / ≤200MB；超限用 pypdfium2 按页拆分后分别提交并合并 Markdown。
+  - 免费额度：约 1000 页/日高优先级（以官网为准）。
+- 备：**PaddleOCR 官网 API**（免费约 20000 页/日；具体接口细节实现时以官方文档为准）。
+- 主后端失败（鉴权/配额/网络重试仍失败）时自动降级到备选后端；均失败则报错该篇失败。
+
+### 4.3 本地 OCR 插件
+
+- MinerU 4.5.6 本地版作为后期可选插件按需下载到 `%LOCALAPPDATA%`，不进基础安装包，v1 不实现。
+
+### 4.4 幂等缓存
+
+- 目录：`%LOCALAPPDATA%\paper-ethical-reviewer\cache\extract\<pdf_sha256>\<backend>-<backend_version>\`
+- 内容：`document.md`、`meta.json`（pages、backend、版本、耗时、告警、created_at）。
+- 键 = PDF 内容 sha256 + 后端名与版本 + 关键参数；命中直接复用，重新 OCR 不再发生。
+- 写入用临时目录 + 原子改名；`--no-cache` 忽略缓存强制重抽。
+
+## 5. LLM 审查
+
+- 协议：OpenAI 兼容 `/chat/completions`（`base_url` + `api_key` + `model` + 可选 `reasoning_effort`）。
+- 仅传显式配置的字段：`reasoning_effort` 非空才传；默认不传 `temperature`。
+- 提示词注入：
+  - system 消息（工具固定）：输出 JSON 结构约束 + 证据引用规则（只可引用给定文本、标注文档与页码锚点）。
+  - user 消息：审查标准（默认 `defaults/default_prompt.md`，`--prompt-file` / `--prompt` 覆盖）+ 分隔 + 论文全文（含 `<<<DOC role=main file=...>>>` 标记与页码锚点）。
+- 长文处理（map-reduce）：
+  - 估算 token 超出 `llm.context_window - 输出预留` 时启用。
+  - 按文档/章节标题切块（超长章节定长切分、带少量重叠）→ 每块同提示词审查得部分问题 → 一次 LLM 合并（只去重合并、禁止新增问题）；合并解析失败则确定性并集兜底。
+  - `report.json` 的 `run.mode` 记录 `single` / `map-reduce`。
+- 结构化输出：先尝试 `response_format={"type":"json_object"}`，网关拒绝该参数则去掉后重试；解析器剥离代码块围栏并提取首个 JSON 对象；校验失败时带纠错提示重试一次，仍失败则将原文存入 `llm_raw.txt` 并在报告中标注解析失败。
+- 重试：网络/5xx/429 指数退避，最多 `max_retries` 次；超时 `timeout_s`。
+
+## 6. 输出
+
+目录 `reports/<paper-id>/`（`--out` 可改）：
+
+- `report.json`：
+```json
+{
+  "schema_version": "1.0",
+  "paper": {"id": "...", "documents": [{"file": "main.pdf", "role": "main", "sha256": "..."}]},
+  "verdict": {"risk_level": "high|medium|low|none", "summary": "..."},
+  "issues": [{
+    "category": "...", "severity": "critical|major|minor", "title": "...",
+    "description": "...", "evidence": [{"document": "main.pdf", "location": "p.5 Fig.3", "quote": "..."}],
+    "rationale": "...", "suggestion": "..."
+  }],
+  "run": {"model": "...", "reasoning_effort": "...", "prompt_sha256": "...", "mode": "single|map-reduce",
+          "usage": {"prompt_tokens": 0, "completion_tokens": 0}, "duration_s": 0,
+          "extraction": [{"file": "main.pdf", "backend": "pypdfium2|mineru-api|paddle-api", "cache_hit": false, "pages": 0}]}
+}
+```
+- `report.md`：由 `report.json` 渲染（结论 → 按严重度分组的问题及证据/建议 → 运行元信息）。
+- `llm_raw.txt`：模型原始返回。
+
+## 7. 配置与凭据
+
+- 配置文件：`%APPDATA%\paper-ethical-reviewer\config.toml`（`--config` 可指定）。
+
+```toml
+[llm]
+base_url = ""
+model = ""
+reasoning_effort = ""      # 空 = 不传
+context_window = 128000
+timeout_s = 600
+max_retries = 3
+
+[ocr]
+mode = "auto"              # auto | always | local
+cloud_provider = "mineru"  # mineru | paddleocr
+fallback_provider = "paddleocr"   # 空字符串禁用降级
+
+[paths]
+output_dir = "reports"
+cache_dir = ""             # 空 = LOCALAPPDATA 默认
+```
+
+- 凭据（Windows 凭据管理器，服务名 `paper-ethical-reviewer`）：
+  - `llm.api_key`（环境变量兜底 `OPENAI_API_KEY`）
+  - `ocr.mineru.token`（兜底 `MINERU_API_TOKEN`）
+  - `ocr.paddleocr.api_key`（兜底 `PADDLEOCR_API_KEY`）
+- 命令行覆盖：`--base-url --model --reasoning-effort --api-key`（仅本次运行生效，不落盘）。
+
+## 8. CLI 界面
+
+```
+paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
+                  [--ocr auto|always|local] [--no-cache] [--batch]
+                  [--config F] [--events -|FILE]
+                  [--base-url URL --api-key KEY --model M --reasoning-effort E]
+paper-review config set <dotted.key> <value>
+paper-review config set-key <llm.api_key|ocr.mineru.token|ocr.paddleocr.api_key> [--stdin]
+paper-review config show
+paper-review config test        # 最小请求验证 LLM 连通与鉴权
+paper-review extract <pdf> [--ocr ...] [--out DIR]   # 调试：单跑文本化看 markdown
+paper-review --version / --help
+```
+
+### 事件流（给 GUI）
+
+- `--events -`：stdout 仅输出 NDJSON（每行一个 JSON 进度事件），人类日志走 stderr；GUI 恒带此参数。
+- 事件：`run_started` / `paper_started` / `extract_started` / `extract_finished`(backend, cache_hit, pages) / `llm_started`(mode, attempt) / `llm_finished`(usage) / `report_written` / `paper_finished`(status) / `paper_failed`(error) / `run_finished`(ok, failed)。
+- stdout 强制 UTF-8（Windows 控制台默认 GBK 需处理）。
+- 取消：stdin 写入 `{"cmd":"cancel"}`；壳侧兜底 `taskkill /PID <pid> /T /F`（PyInstaller onedir 可能有子进程）。
+- 退出码：0 全部成功；1 存在篇失败；2 参数/配置错误；130 用户取消。
+
+## 9. 代码结构
+
+```
+E:\paper-ethical-reviewer\
+  pyproject.toml  README.md
+  docs/design.md  docs/research/*.md
+  src/paper_ethical_reviewer/
+    cli.py config.py credentials.py discover.py events.py pipeline.py report.py
+    extract/  base.py local.py mineru_api.py paddleocr_api.py cache.py
+    llm/      client.py prompt.py schema.py review.py
+    defaults/ default_prompt.md
+  tests/
+  desktop/            # 后期：Tauri 2 + sidecar
+```
+
+## 10. 桌面壳（后期，已定 Tauri 2 + sidecar）
+
+- Python CLI 用 PyInstaller onedir 打成 `paper-review.exe`，按 target triple 重命名挂 `bundle.externalBin`；壳 spawn `paper-review review ... --events -`。
+- 已知坑与对策：capabilities 里声明 shell 权限且参数按数组传；`--noconsole` / `CREATE_NO_WINDOW` 防黑框；取消用 `taskkill /T /F` 杀进程树；`PYTHONUTF8=1`。
+- 设置页通过 `config set` / `config set-key --stdin` 写配置与凭据管理器，不在前端重复实现。
+
+## 11. 待续项
+
+- 用户提供的正式审查提示词（先占位 `defaults/default_prompt.md`）。
+- PaddleOCR 官网 API 的具体接口细节（实现时按官方文档核实）。
+- Tauri 壳界面设计、WebView2 安装模式、签名与更新（壳阶段再定）。

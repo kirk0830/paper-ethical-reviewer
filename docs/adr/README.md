@@ -1,0 +1,25 @@
+# 架构决策记录（ADR）
+
+ADr 记录对架构、技术选型或对外行为有长期影响的决定。每条 ADR 只记录一个决定，写清背景、决策、备选方案与后果。
+
+## 何时写 ADR
+
+- 引入或更换依赖、框架、外部服务、数据格式、输出协议。
+- 改变目录/模块边界、缓存或配置的对外语义。
+- 用户拍板了一个有取舍的选项（如桌面壳选型）。
+
+## 规则
+
+- 编号四位递增：`NNNN-kebab-case.md`，从 `0001` 开始；模板见 `0000-template.md`。
+- 状态：`Proposed`（提议中）/ `Accepted`（已采纳）/ `Superseded by ADR-XXXX`（被取代）/ `Rejected`（否决）。
+- 已采纳的 ADR 不改写正文；需要变更时新增一条 ADR，并将旧条状态标为 `Superseded by ADR-XXXX`。
+- 与 `design.md` 冲突时，以较新的 `Accepted` ADR 为准，并尽快回写 `design.md`。
+
+## 索引
+
+| 编号 | 标题 | 状态 | 日期 |
+|---|---|---|---|
+| [0001](0001-python-cli-core.md) | 以 Python CLI 作为唯一业务核心与整体技术栈 | Accepted | 2026-12-29 |
+| [0002](0002-ocr-layered-strategy.md) | PDF 文本化采用分层 OCR 策略（本地直提优先，MinerU 主 / PaddleOCR 备） | Accepted | 2026-12-29 |
+| [0003](0003-pypdfium2-local-extraction.md) | 本地 PDF 文本提取选用 pypdfium2 而非 PyMuPDF | Accepted | 2026-12-29 |
+| [0004](0004-desktop-tauri2-sidecar.md) | 桌面壳采用 Tauri 2 + sidecar，CLI 用 PyInstaller onedir 分发 | Accepted | 2026-12-29 |
