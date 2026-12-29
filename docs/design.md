@@ -183,8 +183,9 @@ E:\paper-ethical-reviewer\
 - 已知坑与对策：capabilities 里声明 shell 权限且参数按数组传；`--noconsole` / `CREATE_NO_WINDOW` 防黑框；取消用 `taskkill /T /F` 杀进程树；`PYTHONUTF8=1`。
 - 设置页通过 `config set` / `config set-key --stdin` 写配置与凭据管理器，不在前端重复实现。
 - **最终实现方案（ADR-0006）**：Rust 后端用 `std::process::Command` 直接 spawn CLI；「设置」为按钮弹出的模态页，字段含 Base URL、API Key、支持模型列表、reasoning effort 支持档位（`low/medium/high/xhigh/max` 多选）与本次档位；设置加密保存在 `%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI，缺失时启动创建）；点击「解析」/「审查」时把当前设置以环境变量 `PAPER_REVIEW_LLM_BASE_URL / PAPER_REVIEW_LLM_API_KEY / PAPER_REVIEW_LLM_MODEL / PAPER_REVIEW_LLM_REASONING_EFFORT` 注入 CLI 子进程；CLI 优先级：命令行参数 > `PAPER_REVIEW_LLM_*` > config.toml / 凭据管理器 / 服务商环境变量（§7）。
+- **界面视觉与交互（ADR-0007，取代 ADR-0006 §6 的视觉/布局部分）**：Quiet workspace 浅色基线 + 深色模式（CSS 令牌切换，localStorage 持久化）；顶栏（品牌 + 主题切换 + 设置）；主区两栏——左栏运行控制（论文输入卡片 + 开始审查/仅解析文本/取消 + 运行状态卡片：状态徽章、三步进度条、明细），右栏标签页（审查报告 / 运行日志）；报告经 marked + DOMPurify 渲染为排版化 HTML（72ch 阅读列、严重度徽章、风险徽章），不再用 `<pre>` 原文；窄于 980px 退化单列；dev-only mock 桥支持纯浏览器预览。后端契约不变。
 
 ## 11. 待续项
 
 - 正式审查提示词：用户版本位于 `docs/prompts/default.txt`，适配版见 `defaults/default_prompt.md`（ADR-0005）；真实服务冒烟后再按效果迭代。
-- Tauri 壳界面设计、WebView2 安装模式、签名与更新（壳阶段再定）。
+- Tauri 壳界面视觉与交互已定（ADR-0007，TASK-013 实施）；WebView2 安装模式、签名与更新、打包分发（PyInstaller sidecar + NSIS）仍待后续任务。

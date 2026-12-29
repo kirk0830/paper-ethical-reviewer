@@ -7,86 +7,324 @@
   </head>
   <body>
     <div id="app">
-      <header class="top-bar">
-        <h1>论文伦理审查</h1>
-        <button id="settings-btn" type="button">设置</button>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand__logo" data-icon="brand" data-icon-size="24"></span>
+          <h1 class="brand__name">论文伦理审查</h1>
+          <span class="brand__sub">学术论文伦理审查工作台</span>
+        </div>
+        <div class="topbar__actions">
+          <button
+            id="theme-toggle"
+            type="button"
+            class="icon-btn"
+            aria-label="切换深色模式"
+          ></button>
+          <button id="settings-btn" type="button" class="btn btn--secondary">
+            <span data-icon="gear"></span><span>设置</span>
+          </button>
+        </div>
       </header>
 
-      <main>
-        <section class="panel">
-          <label class="field-label" for="path-input">论文路径（PDF 文件或文件夹）</label>
-          <div class="path-row">
-            <input
-              id="path-input"
-              type="text"
-              placeholder="请输入或选择论文 PDF 路径 / 文件夹路径"
-              autocomplete="off"
-            />
-            <button id="browse-file-btn" type="button">选择文件</button>
-            <button id="browse-folder-btn" type="button">选择文件夹</button>
-          </div>
-          <div class="action-row">
-            <button id="extract-btn" type="button" class="primary">解析</button>
-            <button id="review-btn" type="button" class="primary">审查</button>
-            <button id="cancel-btn" type="button" class="danger" disabled>取消</button>
-          </div>
-          <div id="status-line" class="status-line" role="status">就绪</div>
-        </section>
+      <main class="workspace">
+        <aside class="sidebar">
+          <section class="card" aria-labelledby="input-title">
+            <h2 class="card__title" id="input-title">
+              <span data-icon="file"></span><span>论文输入</span>
+            </h2>
+            <div class="field">
+              <label class="field-label" for="path-input"
+                >PDF 文件或文件夹路径</label
+              >
+              <input
+                id="path-input"
+                class="input"
+                type="text"
+                placeholder="输入或选择论文 PDF / 文件夹路径"
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="path-hint path-error"
+              />
+              <p id="path-error" class="field-error" role="alert" hidden></p>
+            </div>
+            <div class="btn-row">
+              <button
+                id="browse-file-btn"
+                type="button"
+                class="btn btn--secondary btn--grow"
+              >
+                <span data-icon="file"></span><span>选择 PDF</span>
+              </button>
+              <button
+                id="browse-folder-btn"
+                type="button"
+                class="btn btn--secondary btn--grow"
+              >
+                <span data-icon="folder"></span><span>选择文件夹</span>
+              </button>
+            </div>
+            <p id="path-hint" class="hint">
+              平铺文件夹视为一篇论文；含子文件夹时每个子目录为一篇（批处理）。
+            </p>
+          </section>
 
-        <section class="panel grow">
-          <h2>运行日志</h2>
-          <pre id="log-panel" class="log-panel" aria-live="polite"></pre>
-        </section>
+          <div class="actions" role="group" aria-label="运行操作">
+            <button id="review-btn" type="button" class="btn btn--primary action-main">
+              <span data-icon="play"></span><span>开始审查</span>
+            </button>
+            <button id="extract-btn" type="button" class="btn btn--secondary">
+              <span data-icon="scan"></span><span>仅解析文本</span>
+            </button>
+            <button
+              id="cancel-btn"
+              type="button"
+              class="btn btn--danger-outline"
+              disabled
+            >
+              <span data-icon="stop"></span><span>取消</span>
+            </button>
+          </div>
 
-        <section id="report-section" class="panel grow hidden">
-          <h2>审查报告</h2>
-          <div id="report-dir" class="report-dir"></div>
-          <pre id="report-content" class="report-content"></pre>
+          <section class="card status-card" aria-labelledby="status-title">
+            <div class="card__head">
+              <h2 class="card__title" id="status-title">
+                <span class="card__title-plain">运行状态</span>
+              </h2>
+              <span
+                id="status-badge"
+                class="status-badge status-badge--idle"
+                role="status"
+              >
+                <span class="status-badge__dot"></span>
+                <span class="status-badge__text">就绪</span>
+              </span>
+            </div>
+            <div id="run-progress" class="progress" hidden>
+              <div class="progress__bar"></div>
+            </div>
+            <ol class="steps" id="steps" aria-label="运行步骤">
+              <li class="step" data-step="extract" data-state="pending">
+                <span class="step__dot"></span>
+                <span class="step__label">文本抽取</span>
+              </li>
+              <li class="step" data-step="llm" data-state="pending">
+                <span class="step__dot"></span>
+                <span class="step__label">模型审查</span>
+              </li>
+              <li class="step" data-step="report" data-state="pending">
+                <span class="step__dot"></span>
+                <span class="step__label">报告生成</span>
+              </li>
+            </ol>
+            <dl id="details" class="details" hidden></dl>
+            <p id="status-line" class="status-line" role="status" aria-live="polite">
+              就绪
+            </p>
+          </section>
+        </aside>
+
+        <section class="panel" aria-label="输出视图">
+          <div class="tabs">
+            <div class="tablist" role="tablist" aria-label="输出视图">
+              <button
+                id="tab-report"
+                class="tab tab--active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="panel-report"
+                tabindex="0"
+              >
+                <span data-icon="doc"></span><span>审查报告</span>
+              </button>
+              <button
+                id="tab-log"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="panel-log"
+                tabindex="-1"
+              >
+                <span data-icon="terminal"></span><span>运行日志</span>
+              </button>
+            </div>
+            <div class="tabs__actions">
+              <button
+                id="copy-report-btn"
+                type="button"
+                class="icon-btn"
+                aria-label="复制报告目录"
+                title="复制报告目录"
+                hidden
+              ></button>
+            </div>
+          </div>
+
+          <div
+            id="panel-report"
+            class="tabpanel tabpanel--report"
+            role="tabpanel"
+            aria-labelledby="tab-report"
+            tabindex="0"
+          >
+            <div id="report-empty" class="empty">
+              <span class="empty__icon" data-icon="doc" data-icon-size="48"></span>
+              <p class="empty__title">尚无审查报告</p>
+              <p class="empty__hint">
+                在左侧选择论文路径并点击「开始审查」，完成后报告将显示在这里。
+              </p>
+            </div>
+            <div id="report-view" class="report-view" hidden>
+              <div class="report-meta">
+                <span id="report-id" class="chip chip--mono"></span>
+                <span id="report-dir" class="report-dir"></span>
+                <span id="report-risk" class="badge" hidden></span>
+              </div>
+              <article id="report-content" class="prose"></article>
+            </div>
+          </div>
+
+          <div
+            id="panel-log"
+            class="tabpanel tabpanel--log"
+            role="tabpanel"
+            aria-labelledby="tab-log"
+            hidden
+          >
+            <div
+              id="log-panel"
+              class="console"
+              role="log"
+              aria-live="polite"
+              aria-label="运行日志"
+              tabindex="0"
+            ></div>
+            <div id="log-empty" class="log-empty">暂无日志</div>
+            <button
+              id="scroll-bottom-btn"
+              type="button"
+              class="scroll-bottom-btn"
+              hidden
+            >
+              <span data-icon="check"></span><span>回到底部</span>
+            </button>
+          </div>
         </section>
       </main>
 
-      <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div
+        id="settings-modal"
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        hidden
+      >
         <div class="modal-card">
           <div class="modal-header">
-            <h2 id="settings-title">设置</h2>
+            <h2 id="settings-title" class="modal-title">设置</h2>
+            <button
+              id="settings-close-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="关闭设置"
+            ></button>
           </div>
           <div class="modal-body">
-            <div class="form-row">
-              <label for="base-url-input">Base URL</label>
-              <input id="base-url-input" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
-            </div>
-            <div class="form-row">
-              <label for="api-key-input">API Key</label>
-              <input id="api-key-input" type="password" placeholder="请输入 API Key" autocomplete="off" />
-            </div>
-            <div class="form-row">
-              <label>支持的模型</label>
-              <ul id="models-list" class="models-list"></ul>
-              <div class="inline-row">
-                <input id="model-input" type="text" placeholder="输入模型名后点击添加" autocomplete="off" />
-                <button id="add-model-btn" type="button">添加</button>
+            <div id="settings-error" class="form-error" role="alert" hidden></div>
+
+            <section class="form-section">
+              <h3 class="section-label">服务连接</h3>
+              <div class="field">
+                <label class="field-label" for="base-url-input">Base URL</label>
+                <input
+                  id="base-url-input"
+                  class="input"
+                  type="text"
+                  placeholder="https://api.example.com/v1"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="hint">
+                  OpenAI 兼容接口地址；留空则使用 CLI 配置/环境变量兜底。
+                </p>
               </div>
-            </div>
-            <div class="form-row">
-              <label for="selected-model-select">当前模型</label>
-              <select id="selected-model-select"></select>
-            </div>
-            <div class="form-row">
-              <label>支持的 reasoning effort 档位</label>
-              <div id="efforts-group" class="efforts-group"></div>
-            </div>
-            <div class="form-row">
-              <label for="selected-effort-select">本次档位</label>
-              <select id="selected-effort-select"></select>
-            </div>
-            <div id="settings-error" class="error-text" role="alert"></div>
+              <div class="field">
+                <label class="field-label" for="api-key-input">API Key</label>
+                <div class="input-affordance">
+                  <input
+                    id="api-key-input"
+                    class="input"
+                    type="password"
+                    placeholder="请输入 API Key"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="api-key-toggle"
+                    type="button"
+                    class="icon-btn input-affordance__btn"
+                    aria-label="显示密钥"
+                  ></button>
+                </div>
+                <p class="hint">加密保存在本机（DPAPI），不会写入日志。</p>
+              </div>
+            </section>
+
+            <section class="form-section">
+              <h3 class="section-label">模型</h3>
+              <div class="field">
+                <label class="field-label">支持的模型</label>
+                <ul id="models-list" class="models-list"></ul>
+                <div class="inline-row">
+                  <input
+                    id="model-input"
+                    class="input"
+                    type="text"
+                    placeholder="输入模型名后点击添加"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="待添加的模型名"
+                  />
+                  <button id="add-model-btn" type="button" class="btn btn--secondary">
+                    <span data-icon="plus"></span><span>添加</span>
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="selected-model-select">当前模型</label>
+                <select id="selected-model-select" class="select"></select>
+              </div>
+            </section>
+
+            <section class="form-section">
+              <h3 class="section-label">推理深度</h3>
+              <div class="field">
+                <p class="hint hint--tight">
+                  勾选服务支持的档位；「本次档位」决定审查时注入的 reasoning_effort。
+                </p>
+                <div id="efforts-group" class="efforts-group"></div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="selected-effort-select">本次档位</label>
+                <select id="selected-effort-select" class="select"></select>
+              </div>
+            </section>
           </div>
           <div class="modal-footer">
-            <button id="settings-cancel-btn" type="button">取消</button>
-            <button id="settings-save-btn" type="button" class="primary">保存</button>
+            <button id="settings-cancel-btn" type="button" class="btn btn--secondary">
+              取消
+            </button>
+            <button id="settings-save-btn" type="button" class="btn btn--primary">
+              <span class="btn__spinner" data-spinner hidden></span>
+              <span>保存</span>
+            </button>
           </div>
         </div>
       </div>
+
+      <div id="toast-region" class="toast-region" aria-live="polite"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
