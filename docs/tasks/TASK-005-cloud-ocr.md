@@ -1,6 +1,6 @@
 # TASK-005: 云端 OCR 适配器（MinerU 主 / PaddleOCR 备）与抽取编排
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-001（骨架）、TASK-003（`extract/base.py`、`extract/cache.py`）
 - 设计依据：`docs/design.md` §4.2、§4.3、§4.4；ADR-0002；`docs/research/ocr-options.md`；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -111,3 +111,7 @@ class PaddleOcrApiExtractor:
 ## 交付报告格式（≤ 350 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决（含接口核实情况）、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（38 files）、`pytest -q` 292 passed；审阅 `service.py` 编排与 `mineru_api.py` / `paddleocr_api.py` 接口实现，符合契约与设计。接口核实：MinerU v4（file-urls/batch、extract-results/batch、full.md、content_list.json）与 PaddleOCR 异步 API（`https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`，20000 页/日）均据官方文档。接受的待决：PaddleOCR 默认模型为 `PaddleOCR-VL-1.6`（常量可改）；PaddleOCR 未做页数拆分；`no_cache` 重抽后仍写缓存。
