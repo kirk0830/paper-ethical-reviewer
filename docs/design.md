@@ -136,6 +136,7 @@ cache_dir = ""             # 空 = LOCALAPPDATA 默认
   - `ocr.paddleocr.api_key`：`PADDLEOCR_API_KEY` → `PADDLE_OCR_API`
 - 其他环境变量：`llm.base_url` 为空时回退 `PARATERA_MAAS_URL`；PaddleOCR 读取 `PADDLE_OCR_URL`（完整 job 地址，默认官方 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`）与 `PADDLE_OCR_MODEL`（默认 `PaddleOCR-VL-1.8`）；显式构造参数优先于环境变量。MinerU API base 固定官方 `https://mineru.net/api/v4`。
 - 命令行覆盖：`--base-url --model --reasoning-effort --api-key`（仅本次运行生效，不落盘）。
+- 会话环境变量覆盖（桌面壳注入，ADR-0006/0008）：`PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT / _CONTEXT_WINDOW`（仅非空生效；`_CONTEXT_WINDOW` 解析为正整数覆盖 `llm.context_window`，影响 map-reduce 分段）。优先级：命令行参数 > 会话环境变量 > config.toml/凭据管理器/服务商环境变量。
 
 ## 8. CLI 界面
 
@@ -184,6 +185,7 @@ E:\paper-ethical-reviewer\
 - 设置页通过 `config set` / `config set-key --stdin` 写配置与凭据管理器，不在前端重复实现。
 - **最终实现方案（ADR-0006）**：Rust 后端用 `std::process::Command` 直接 spawn CLI；「设置」为按钮弹出的模态页，字段含 Base URL、API Key、支持模型列表、reasoning effort 支持档位（`low/medium/high/xhigh/max` 多选）与本次档位；设置加密保存在 `%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI，缺失时启动创建）；点击「解析」/「审查」时把当前设置以环境变量 `PAPER_REVIEW_LLM_BASE_URL / PAPER_REVIEW_LLM_API_KEY / PAPER_REVIEW_LLM_MODEL / PAPER_REVIEW_LLM_REASONING_EFFORT` 注入 CLI 子进程；CLI 优先级：命令行参数 > `PAPER_REVIEW_LLM_*` > config.toml / 凭据管理器 / 服务商环境变量（§7）。
 - **界面视觉与交互（ADR-0007，取代 ADR-0006 §6 的视觉/布局部分）**：Quiet workspace 浅色基线 + 深色模式（CSS 令牌切换，localStorage 持久化）；顶栏（品牌 + 主题切换 + 设置）；主区两栏——左栏运行控制（论文输入卡片 + 开始审查/仅解析文本/取消 + 运行状态卡片：状态徽章、三步进度条、明细），右栏标签页（审查报告 / 运行日志）；报告经 marked + DOMPurify 渲染为排版化 HTML（72ch 阅读列、严重度徽章、风险徽章），不再用 `<pre>` 原文；窄于 980px 退化单列；dev-only mock 桥支持纯浏览器预览。后端契约不变。
+- **按模型设置与主页联动（ADR-0008，取代 ADR-0006 §5 数据结构、扩展 ADR-0007）**：思考强度与上下文窗口（200K/400K/1M，默认 400K）下沉为每个模型属性，模型单独保存；仅支持一个供应商（Base URL 保持显示、API Key 密码态）；设置页「已添加」模型表格（名称/思考强度胶囊/上下文胶囊/编辑删除）+ 添加模型小页面（代号/思考强度多选/高级选项折叠上下文窗口，左下保存与清空）；主页左栏「模型与参数」卡片三级联动下拉（模型→思考强度→上下文窗口）；上下文窗口经新增 `PAPER_REVIEW_LLM_CONTEXT_WINDOW` 贯通 CLI；主页底部状态栏（红/黄/绿状态灯 + 状态文字 + 灰色斜体开发者署名）。
 
 ## 11. 待续项
 

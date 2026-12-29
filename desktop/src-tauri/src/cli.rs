@@ -11,6 +11,7 @@ pub const ENV_BASE_URL: &str = "PAPER_REVIEW_LLM_BASE_URL";
 pub const ENV_API_KEY: &str = "PAPER_REVIEW_LLM_API_KEY";
 pub const ENV_MODEL: &str = "PAPER_REVIEW_LLM_MODEL";
 pub const ENV_REASONING_EFFORT: &str = "PAPER_REVIEW_LLM_REASONING_EFFORT";
+pub const ENV_CONTEXT_WINDOW: &str = "PAPER_REVIEW_LLM_CONTEXT_WINDOW";
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -110,6 +111,9 @@ pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
     push(ENV_API_KEY, &settings.api_key);
     push(ENV_MODEL, &settings.selected_model);
     push(ENV_REASONING_EFFORT, &settings.selected_effort);
+    if let Some(tokens) = settings::context_window_tokens(&settings.selected_context_window) {
+        vars.push((ENV_CONTEXT_WINDOW.to_string(), tokens.to_string()));
+    }
     vars
 }
 
@@ -239,8 +243,46 @@ mod tests {
         assert_eq!(get(ENV_API_KEY), Some("sk-test-env-secret"));
         assert_eq!(get(ENV_MODEL), Some("model-x"));
         assert_eq!(get(ENV_REASONING_EFFORT), Some("high"));
+        assert_eq!(get(ENV_CONTEXT_WINDOW), Some("400000"));
         assert_eq!(get("PYTHONUTF8"), Some("1"));
         assert_eq!(get("PYTHONIOENCODING"), Some("utf-8"));
+    }
+
+    #[test]
+    fn session_env_injects_context_window_tokens() {
+        let get = |settings: &Settings| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == ENV_CONTEXT_WINDOW)
+                .map(|(_, value)| value)
+        };
+
+        let defaults = Settings::default();
+        assert_eq!(get(&defaults), Some("400000".to_string()));
+
+        let million = Settings {
+            selected_context_window: "1M".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&million), Some("1000000".to_string()));
+
+        let two_hundred = Settings {
+            selected_context_window: "200K".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&two_hundred), Some("200000".to_string()));
+
+        let empty = Settings {
+            selected_context_window: "".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&empty), None);
+
+        let invalid = Settings {
+            selected_context_window: "2M".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&invalid), None);
     }
 
     #[test]
@@ -280,6 +322,7 @@ mod tests {
         );
         assert_eq!(env_value(ENV_MODEL), Some(OsStr::new("model-y")));
         assert_eq!(env_value(ENV_REASONING_EFFORT), None);
+        assert_eq!(env_value(ENV_CONTEXT_WINDOW), Some(OsStr::new("400000")));
         assert_eq!(env_value("PYTHONUTF8"), Some(OsStr::new("1")));
     }
 

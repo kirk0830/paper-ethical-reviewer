@@ -8,6 +8,7 @@ from paper_ethical_reviewer.config import AppConfig
 from paper_ethical_reviewer.env_overrides import (
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
+    ENV_LLM_CONTEXT_WINDOW,
     ENV_LLM_MODEL,
     ENV_LLM_REASONING_EFFORT,
     apply_env_overrides,
@@ -136,3 +137,57 @@ def test_llm_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert llm_api_key_from_env() is None
     monkeypatch.delenv(ENV_LLM_API_KEY)
     assert llm_api_key_from_env() is None
+
+
+def test_apply_env_overrides_context_window_positive_int() -> None:
+    """合法正整数覆盖 llm.context_window（去除首尾空白）。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(cfg, {ENV_LLM_CONTEXT_WINDOW: " 400000 "})
+    assert updated.llm.context_window == 400000
+    assert cfg.llm.context_window == 128000
+
+    updated = apply_env_overrides(cfg, {ENV_LLM_CONTEXT_WINDOW: "1000000"})
+    assert updated.llm.context_window == 1000000
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t\n"])
+def test_apply_env_overrides_context_window_blank_keeps_value(raw: str) -> None:
+    """空串或纯空白环境变量保留原 context_window。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(cfg, {ENV_LLM_CONTEXT_WINDOW: raw})
+    assert updated.llm.context_window == cfg.llm.context_window
+
+
+def test_apply_env_overrides_context_window_missing_keeps_value() -> None:
+    """缺失该环境变量时保留原 context_window。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(cfg, {})
+    assert updated.llm.context_window == cfg.llm.context_window
+
+
+@pytest.mark.parametrize("raw", ["abc", "0", "-5", "12.5", "1e6"])
+def test_apply_env_overrides_context_window_invalid_keeps_value(
+    raw: str,
+) -> None:
+    """非法或非正整数值保留原 context_window 且不抛错。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(cfg, {ENV_LLM_CONTEXT_WINDOW: raw})
+    assert updated.llm.context_window == cfg.llm.context_window
+
+
+def test_apply_env_overrides_context_window_with_other_fields() -> None:
+    """上下文窗口覆盖可与字符串字段覆盖共存。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_LLM_BASE_URL: "https://env.example/v1",
+            ENV_LLM_MODEL: "env-model",
+            ENV_LLM_REASONING_EFFORT: "high",
+            ENV_LLM_CONTEXT_WINDOW: "200000",
+        },
+    )
+    assert updated.llm.base_url == "https://env.example/v1"
+    assert updated.llm.model == "env-model"
+    assert updated.llm.reasoning_effort == "high"
+    assert updated.llm.context_window == 200000

@@ -11,6 +11,7 @@ ENV_LLM_BASE_URL = "PAPER_REVIEW_LLM_BASE_URL"
 ENV_LLM_API_KEY = "PAPER_REVIEW_LLM_API_KEY"
 ENV_LLM_MODEL = "PAPER_REVIEW_LLM_MODEL"
 ENV_LLM_REASONING_EFFORT = "PAPER_REVIEW_LLM_REASONING_EFFORT"
+ENV_LLM_CONTEXT_WINDOW = "PAPER_REVIEW_LLM_CONTEXT_WINDOW"
 
 _LLM_ENV_FIELDS: tuple[tuple[str, str], ...] = (
     ("base_url", ENV_LLM_BASE_URL),
@@ -34,6 +35,26 @@ def _non_empty(env: Mapping[str, str], name: str) -> str | None:
     return stripped if stripped else None
 
 
+def _positive_int(env: Mapping[str, str], name: str) -> int | None:
+    """读取环境变量并解析为正整数。
+
+    Args:
+        env: 环境变量映射。
+        name: 环境变量名。
+
+    Returns:
+        解析得到的正整数；缺失、空串、非法整数或非正数时为 None。
+    """
+    value = _non_empty(env, name)
+    if value is None:
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
 def apply_env_overrides(
     cfg: AppConfig,
     env: Mapping[str, str] | None = None,
@@ -53,6 +74,9 @@ def apply_env_overrides(
         value = _non_empty(source, env_name)
         if value is not None:
             data["llm"][field_name] = value
+    context_window = _positive_int(source, ENV_LLM_CONTEXT_WINDOW)
+    if context_window is not None:
+        data["llm"]["context_window"] = context_window
     return AppConfig.model_validate(data)
 
 

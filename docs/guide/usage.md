@@ -102,11 +102,12 @@ pixi run paper-review config set-key ocr.paddleocr.api_key
 | `PAPER_REVIEW_LLM_API_KEY` | LLM 密钥 | 优先于凭据管理器与服务商环境变量；不写入文件/日志 |
 | `PAPER_REVIEW_LLM_MODEL` | `llm.model` | 空串或纯空白不生效 |
 | `PAPER_REVIEW_LLM_REASONING_EFFORT` | `llm.reasoning_effort` | 空串或纯空白不生效 |
+| `PAPER_REVIEW_LLM_CONTEXT_WINDOW` | `llm.context_window` | 正整数 token 数；影响单次调用与 map-reduce 分段判定（`total <= context_window`）；空串、纯空白、非法整数或非正数不生效（不报错） |
 
 完整优先级（高 → 低）：
 
 1. **命令行参数**：`review` 的 `--base-url` / `--model` / `--reasoning-effort` / `--api-key`（仅 `review` 有；`config test` 不接受这些参数）；
-2. **`PAPER_REVIEW_LLM_*` 会话环境变量**：上表四个变量；
+2. **`PAPER_REVIEW_LLM_*` 会话环境变量**：上表五个变量；
 3. **config.toml / 系统凭据管理器 / 服务商环境变量**：配置文件取值、凭据管理器中的 `llm.api_key`、以及兜底环境变量（`PARATERA_MAAS_URL`、`OPENAI_API_KEY`、`PARATERA_QIAO_API` 等）。
 
 ```bash
@@ -115,6 +116,7 @@ PAPER_REVIEW_LLM_BASE_URL=https://api.example.com/v1 \
 PAPER_REVIEW_LLM_API_KEY=sk-xxx \
 PAPER_REVIEW_LLM_MODEL=my-model \
 PAPER_REVIEW_LLM_REASONING_EFFORT=high \
+PAPER_REVIEW_LLM_CONTEXT_WINDOW=400000 \
 pixi run paper-review review paper.pdf
 ```
 
