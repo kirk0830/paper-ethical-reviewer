@@ -23,6 +23,7 @@ from paper_ethical_reviewer.forensics.scoring import (
     tolerance,
 )
 
+ALGORITHM_VERSION = "seed-replay-v1"
 _MIN_FIT_POINTS = 3
 _MAX_CANDIDATES = 64
 _MAX_REFINE_STEPS = 8

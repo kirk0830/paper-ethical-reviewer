@@ -1,6 +1,9 @@
 """seed 重放取证算法核心（进程内纯函数库）。"""
 
-from paper_ethical_reviewer.forensics.replay import replay_sequence
+from paper_ethical_reviewer.forensics.replay import (
+    ALGORITHM_VERSION,
+    replay_sequence,
+)
 from paper_ethical_reviewer.forensics.schema import (
     MAX_OFFSET,
     MAX_POINTS,
@@ -19,6 +22,7 @@ from paper_ethical_reviewer.forensics.scoring import (
 from paper_ethical_reviewer.forensics.seeds import common_seeds
 
 __all__ = [
+    "ALGORITHM_VERSION",
     "MAX_OFFSET",
     "MAX_POINTS",
     "MAX_SEED",

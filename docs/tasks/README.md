@@ -45,5 +45,5 @@
 | [TASK-019](TASK-019-frontend-ocr-cert-tutorials.md) | 前端：OCR 节、证书导入/卸载锁定、API 教程三 tab | TASK-018 | Accepted |
 | [TASK-020](TASK-020-workspace-layout-progress-band.md) | 前端布局：状态灯左下、左栏重排、全宽工作进度地铁步骤带、去冗余就绪 | TASK-019 | Accepted |
 | [TASK-021](TASK-021-forensics-replay-core.md) | 取证重放算法核心（numpy+假设 schema+仿射匹配+统计评分+单元测试） | 无（ADR-0011） | Accepted |
-| [TASK-022](TASK-022-forensics-sandbox.md) | 取证重放受约束子进程沙箱（python -I -E + Job Object + 护栏 + sha256 缓存） | TASK-021 | In Progress |
+| [TASK-022](TASK-022-forensics-sandbox.md) | 取证重放受约束子进程沙箱（python -I -E + Job Object + 护栏 + sha256 缓存） | TASK-021 | Accepted |
 | [TASK-023](TASK-023-frontend-help-urls-pdf-note.md) | 前端：教程面板补配置网址 + 论文输入卡 PDF-only 提示（与 022 并行） | TASK-020 | Accepted |
