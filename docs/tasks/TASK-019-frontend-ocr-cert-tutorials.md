@@ -1,6 +1,6 @@
 # TASK-019: 前端——OCR 设置节、证书导入/卸载与锁定、API 配置教程三 tab
 
-- 状态：Pending
+- 状态：In Progress
 - 依赖：TASK-018（Rust 新 Settings/命令）、TASK-015
 - 设计依据：`docs/adr/0009-certificate-ocr-config-tutorials.md` §2§4§5；ADR-0007 视觉基线；`docs/research/ocr-options.md`（教程事实）
 - 工作目录：`E:\paper-ethical-reviewer`

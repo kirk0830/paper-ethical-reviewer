@@ -1,6 +1,6 @@
 # TASK-018: Rust——证书导入/卸载、OCR 设置字段与注入、去 DEFAULT_MODEL hardcode
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-017（证书格式/fixture/已知答案向量）、TASK-014
 - 设计依据：`docs/adr/0009-certificate-ocr-config-tutorials.md` §1§2§3；TASK-017 交付的 hex 向量与 `tests/fixtures/cert-sample.cert`
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -59,4 +59,4 @@ cargo test/fmt/build ✓；fixture 与 Python 互通 ✓；import/uninstall 语�
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长复跑：`cargo test` **40 passed** ✓、`cargo fmt --check` ✓、`cargo build` ✓；`grep DEFAULT_MODEL|DeepSeek-V4.1 src/` 零残留 ✓；git status 仅 src-tauri（certificate.rs 新增 + settings/cli/lib/Cargo.*）。审阅 certificate.rs：SHA-256 域串密钥、MAGIC/nonce/AAD、AES-256-GCM 加解密、**已知答案向量与 TASK-017 Python hex 逐字节一致**、fixture（../../tests/fixtures/cert-sample.cert）解密+apply_payload 字段全匹配 dummy、篡改/截断/magic 拒绝且错误不泄漏密钥、schema/类型校验失败保持原设置不变、normalize 模型与 OCR 选择。settings.rs 增 OcrConfig/cert_installed、默认 models 空、OCR 校验回退；lib.rs import/uninstall 命令；cli.rs session_env 注入 7 个 OCR 变量（fallback 空→none）。提交：本次 feat commit。

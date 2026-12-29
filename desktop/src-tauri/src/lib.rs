@@ -1,3 +1,4 @@
+pub mod certificate;
 pub mod cli;
 pub mod settings;
 
@@ -35,6 +36,26 @@ fn get_settings() -> settings::Settings {
 fn save_settings(settings: settings::Settings) -> Result<(), String> {
     let path = settings::default_settings_path()?;
     settings::save_settings_to(&path, &settings).map(|_| ())
+}
+
+#[tauri::command]
+fn import_certificate(path: String) -> Result<settings::Settings, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("证书文件路径不能为空".to_string());
+    }
+    let cert_path = PathBuf::from(trimmed);
+    if !cert_path.is_file() {
+        return Err(format!("证书文件不存在：{}", cert_path.display()));
+    }
+    let settings_path = settings::default_settings_path()?;
+    settings::import_certificate_at(&settings_path, &cert_path)
+}
+
+#[tauri::command]
+fn uninstall_certificate() -> Result<settings::Settings, String> {
+    let settings_path = settings::default_settings_path()?;
+    settings::uninstall_certificate_at(&settings_path)
 }
 
 #[tauri::command]
@@ -253,6 +274,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            import_certificate,
+            uninstall_certificate,
             start_extract,
             start_review,
             cancel_run,

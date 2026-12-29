@@ -41,5 +41,5 @@
 | [TASK-015](TASK-015-frontend-model-settings-status-bar.md) | 前端：按模型设置页、主页三级联动、底部状态栏与署名 | TASK-013、014 | Accepted |
 | [TASK-016](TASK-016-preview-sequence-risk-regex.md) | 修复 dev 预览事件乱序与风险徽章正则健壮性 | TASK-015 | Accepted |
 | [TASK-017](TASK-017-cli-certificate-ocr-overrides.md) | CLI：可移植证书导出/inspect + OCR 会话环境变量覆盖 | TASK-011、014 | Accepted |
-| [TASK-018](TASK-018-rust-cert-ocr-settings.md) | Rust：证书导入/卸载、OCR 设置字段与注入、去 hardcode | TASK-017 | In Progress |
-| [TASK-019](TASK-019-frontend-ocr-cert-tutorials.md) | 前端：OCR 节、证书导入/卸载锁定、API 教程三 tab | TASK-018 | Pending |
+| [TASK-018](TASK-018-rust-cert-ocr-settings.md) | Rust：证书导入/卸载、OCR 设置字段与注入、去 hardcode | TASK-017 | Accepted |
+| [TASK-019](TASK-019-frontend-ocr-cert-tutorials.md) | 前端：OCR 节、证书导入/卸载锁定、API 教程三 tab | TASK-018 | In Progress |

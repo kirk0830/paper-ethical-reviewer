@@ -12,6 +12,14 @@ pub const ENV_API_KEY: &str = "PAPER_REVIEW_LLM_API_KEY";
 pub const ENV_MODEL: &str = "PAPER_REVIEW_LLM_MODEL";
 pub const ENV_REASONING_EFFORT: &str = "PAPER_REVIEW_LLM_REASONING_EFFORT";
 pub const ENV_CONTEXT_WINDOW: &str = "PAPER_REVIEW_LLM_CONTEXT_WINDOW";
+pub const ENV_OCR_MODE: &str = "PAPER_REVIEW_OCR_MODE";
+pub const ENV_OCR_CLOUD_PROVIDER: &str = "PAPER_REVIEW_OCR_CLOUD_PROVIDER";
+pub const ENV_OCR_FALLBACK_PROVIDER: &str = "PAPER_REVIEW_OCR_FALLBACK_PROVIDER";
+pub const ENV_OCR_MINERU_TOKEN: &str = "PAPER_REVIEW_OCR_MINERU_TOKEN";
+pub const ENV_OCR_PADDLEOCR_API_KEY: &str = "PAPER_REVIEW_OCR_PADDLEOCR_API_KEY";
+pub const ENV_OCR_PADDLEOCR_URL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_URL";
+pub const ENV_OCR_PADDLEOCR_MODEL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL";
+pub const OCR_FALLBACK_DISABLED: &str = "none";
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -97,23 +105,56 @@ pub fn review_args(path: &Path, reports_dir: &Path) -> Vec<OsString> {
     ]
 }
 
+fn push_non_empty(vars: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if !value.trim().is_empty() {
+        vars.push((name.to_string(), value.to_string()));
+    }
+}
+
 pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
     let mut vars = vec![
         ("PYTHONUTF8".to_string(), "1".to_string()),
         ("PYTHONIOENCODING".to_string(), "utf-8".to_string()),
     ];
-    let mut push = |name: &str, value: &str| {
-        if !value.trim().is_empty() {
-            vars.push((name.to_string(), value.to_string()));
-        }
-    };
-    push(ENV_BASE_URL, &settings.base_url);
-    push(ENV_API_KEY, &settings.api_key);
-    push(ENV_MODEL, &settings.selected_model);
-    push(ENV_REASONING_EFFORT, &settings.selected_effort);
+    push_non_empty(&mut vars, ENV_BASE_URL, &settings.base_url);
+    push_non_empty(&mut vars, ENV_API_KEY, &settings.api_key);
+    push_non_empty(&mut vars, ENV_MODEL, &settings.selected_model);
+    push_non_empty(&mut vars, ENV_REASONING_EFFORT, &settings.selected_effort);
     if let Some(tokens) = settings::context_window_tokens(&settings.selected_context_window) {
         vars.push((ENV_CONTEXT_WINDOW.to_string(), tokens.to_string()));
     }
+    push_non_empty(&mut vars, ENV_OCR_MODE, &settings.ocr.mode);
+    push_non_empty(
+        &mut vars,
+        ENV_OCR_CLOUD_PROVIDER,
+        &settings.ocr.cloud_provider,
+    );
+    push_non_empty(&mut vars, ENV_OCR_MINERU_TOKEN, &settings.ocr.mineru.token);
+    push_non_empty(
+        &mut vars,
+        ENV_OCR_PADDLEOCR_API_KEY,
+        &settings.ocr.paddleocr.api_key,
+    );
+    push_non_empty(
+        &mut vars,
+        ENV_OCR_PADDLEOCR_URL,
+        &settings.ocr.paddleocr.url,
+    );
+    push_non_empty(
+        &mut vars,
+        ENV_OCR_PADDLEOCR_MODEL,
+        &settings.ocr.paddleocr.model,
+    );
+    let fallback = settings.ocr.fallback_provider.trim();
+    let fallback_value = if fallback.is_empty() {
+        OCR_FALLBACK_DISABLED
+    } else {
+        fallback
+    };
+    vars.push((
+        ENV_OCR_FALLBACK_PROVIDER.to_string(),
+        fallback_value.to_string(),
+    ));
     vars
 }
 
@@ -224,13 +265,22 @@ mod tests {
         assert!(!keys.contains(&ENV_BASE_URL));
         assert!(!keys.contains(&ENV_API_KEY));
         assert!(!keys.contains(&ENV_REASONING_EFFORT));
-        assert!(keys.contains(&ENV_MODEL));
+        assert!(!keys.contains(&ENV_MODEL));
+        assert!(!keys.contains(&ENV_CONTEXT_WINDOW));
+        assert!(keys.contains(&ENV_OCR_MODE));
+        assert!(keys.contains(&ENV_OCR_CLOUD_PROVIDER));
+        assert!(keys.contains(&ENV_OCR_FALLBACK_PROVIDER));
+        assert!(!keys.contains(&ENV_OCR_MINERU_TOKEN));
+        assert!(!keys.contains(&ENV_OCR_PADDLEOCR_API_KEY));
+        assert!(!keys.contains(&ENV_OCR_PADDLEOCR_URL));
+        assert!(!keys.contains(&ENV_OCR_PADDLEOCR_MODEL));
 
         let filled = Settings {
             base_url: " https://api.example.com/v1 ".to_string(),
             api_key: "sk-test-env-secret".to_string(),
             selected_model: "model-x".to_string(),
             selected_effort: "high".to_string(),
+            selected_context_window: "400K".to_string(),
             ..Settings::default()
         };
         let vars = session_env(&filled);
@@ -258,7 +308,7 @@ mod tests {
         };
 
         let defaults = Settings::default();
-        assert_eq!(get(&defaults), Some("400000".to_string()));
+        assert_eq!(get(&defaults), None);
 
         let million = Settings {
             selected_context_window: "1M".to_string(),
@@ -286,6 +336,88 @@ mod tests {
     }
 
     #[test]
+    fn session_env_injects_ocr_values_and_disabled_fallback_as_none() {
+        let get = |settings: &Settings, name: &str| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+
+        let defaults = Settings::default();
+        assert_eq!(get(&defaults, ENV_OCR_MODE), Some("auto".to_string()));
+        assert_eq!(
+            get(&defaults, ENV_OCR_CLOUD_PROVIDER),
+            Some("mineru".to_string())
+        );
+        assert_eq!(
+            get(&defaults, ENV_OCR_FALLBACK_PROVIDER),
+            Some("paddleocr".to_string())
+        );
+        assert_eq!(get(&defaults, ENV_OCR_MINERU_TOKEN), None);
+        assert_eq!(get(&defaults, ENV_OCR_PADDLEOCR_API_KEY), None);
+        assert_eq!(get(&defaults, ENV_OCR_PADDLEOCR_URL), None);
+        assert_eq!(get(&defaults, ENV_OCR_PADDLEOCR_MODEL), None);
+
+        let configured = Settings {
+            ocr: settings::OcrConfig {
+                mode: "local".to_string(),
+                cloud_provider: "paddleocr".to_string(),
+                fallback_provider: String::new(),
+                mineru: settings::MineruCred {
+                    token: "dummy-mineru".to_string(),
+                },
+                paddleocr: settings::PaddleCred {
+                    api_key: "dummy-paddle".to_string(),
+                    url: "https://ocr.example/v1".to_string(),
+                    model: "ocr-model".to_string(),
+                },
+            },
+            ..Settings::default()
+        };
+        assert_eq!(get(&configured, ENV_OCR_MODE), Some("local".to_string()));
+        assert_eq!(
+            get(&configured, ENV_OCR_CLOUD_PROVIDER),
+            Some("paddleocr".to_string())
+        );
+        assert_eq!(
+            get(&configured, ENV_OCR_FALLBACK_PROVIDER),
+            Some("none".to_string())
+        );
+        assert_eq!(
+            get(&configured, ENV_OCR_MINERU_TOKEN),
+            Some("dummy-mineru".to_string())
+        );
+        assert_eq!(
+            get(&configured, ENV_OCR_PADDLEOCR_API_KEY),
+            Some("dummy-paddle".to_string())
+        );
+        assert_eq!(
+            get(&configured, ENV_OCR_PADDLEOCR_URL),
+            Some("https://ocr.example/v1".to_string())
+        );
+        assert_eq!(
+            get(&configured, ENV_OCR_PADDLEOCR_MODEL),
+            Some("ocr-model".to_string())
+        );
+
+        let blank = Settings {
+            ocr: settings::OcrConfig {
+                mode: String::new(),
+                cloud_provider: String::new(),
+                ..settings::OcrConfig::default()
+            },
+            ..Settings::default()
+        };
+        assert_eq!(get(&blank, ENV_OCR_MODE), None);
+        assert_eq!(get(&blank, ENV_OCR_CLOUD_PROVIDER), None);
+        assert_eq!(
+            get(&blank, ENV_OCR_FALLBACK_PROVIDER),
+            Some("paddleocr".to_string())
+        );
+    }
+
+    #[test]
     fn build_command_sets_args_and_explicit_env_only() {
         let cli = PathBuf::from(r"C:\cli\paper-review.exe");
         let pdf = PathBuf::from(r"C:\papers\a.pdf");
@@ -295,6 +427,7 @@ mod tests {
             api_key: "sk-test-command-secret".to_string(),
             selected_model: "model-y".to_string(),
             selected_effort: "".to_string(),
+            selected_context_window: "400K".to_string(),
             ..Settings::default()
         };
         let command = build_extract_command(&cli, &pdf, &reports, &settings);

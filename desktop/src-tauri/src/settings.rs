@@ -7,8 +7,13 @@ pub const APP_DIR_NAME: &str = "paper-ethical-reviewer";
 pub const SETTINGS_FILE_NAME: &str = "settings.dat";
 pub const VALID_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const VALID_CONTEXT_WINDOWS: [&str; 3] = ["200K", "400K", "1M"];
-pub const DEFAULT_MODEL: &str = "DeepSeek-V4.1-Flash-1214";
 pub const DEFAULT_CONTEXT_WINDOW: &str = "400K";
+pub const VALID_OCR_MODES: [&str; 3] = ["auto", "always", "local"];
+pub const VALID_CLOUD_PROVIDERS: [&str; 2] = ["mineru", "paddleocr"];
+pub const VALID_FALLBACK_PROVIDERS: [&str; 3] = ["", "mineru", "paddleocr"];
+pub const DEFAULT_OCR_MODE: &str = "auto";
+pub const DEFAULT_CLOUD_PROVIDER: &str = "mineru";
+pub const DEFAULT_FALLBACK_PROVIDER: &str = "paddleocr";
 
 fn default_efforts() -> Vec<String> {
     VALID_EFFORTS
@@ -24,22 +29,6 @@ fn default_context_windows() -> Vec<String> {
         .collect()
 }
 
-fn default_models() -> Vec<ModelEntry> {
-    vec![ModelEntry {
-        name: DEFAULT_MODEL.to_string(),
-        efforts: default_efforts(),
-        context_windows: default_context_windows(),
-    }]
-}
-
-fn default_selected_model() -> String {
-    DEFAULT_MODEL.to_string()
-}
-
-fn default_selected_context_window() -> String {
-    DEFAULT_CONTEXT_WINDOW.to_string()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub name: String,
@@ -49,20 +38,78 @@ pub struct ModelEntry {
     pub context_windows: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MineruCred {
+    #[serde(default)]
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaddleCred {
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcrConfig {
+    #[serde(default = "default_ocr_mode")]
+    pub mode: String,
+    #[serde(default = "default_cloud_provider")]
+    pub cloud_provider: String,
+    #[serde(default = "default_fallback_provider")]
+    pub fallback_provider: String,
+    #[serde(default)]
+    pub mineru: MineruCred,
+    #[serde(default)]
+    pub paddleocr: PaddleCred,
+}
+
+fn default_ocr_mode() -> String {
+    DEFAULT_OCR_MODE.to_string()
+}
+
+fn default_cloud_provider() -> String {
+    DEFAULT_CLOUD_PROVIDER.to_string()
+}
+
+fn default_fallback_provider() -> String {
+    DEFAULT_FALLBACK_PROVIDER.to_string()
+}
+
+impl Default for OcrConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_ocr_mode(),
+            cloud_provider: default_cloud_provider(),
+            fallback_provider: default_fallback_provider(),
+            mineru: MineruCred::default(),
+            paddleocr: PaddleCred::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub api_key: String,
-    #[serde(default = "default_models")]
+    #[serde(default)]
     pub models: Vec<ModelEntry>,
-    #[serde(default = "default_selected_model")]
+    #[serde(default)]
     pub selected_model: String,
     #[serde(default)]
     pub selected_effort: String,
-    #[serde(default = "default_selected_context_window")]
+    #[serde(default)]
     pub selected_context_window: String,
+    #[serde(default)]
+    pub ocr: OcrConfig,
+    #[serde(default)]
+    pub cert_installed: bool,
 }
 
 impl Default for Settings {
@@ -70,10 +117,12 @@ impl Default for Settings {
         Self {
             base_url: String::new(),
             api_key: String::new(),
-            models: default_models(),
-            selected_model: default_selected_model(),
+            models: Vec::new(),
+            selected_model: String::new(),
             selected_effort: String::new(),
-            selected_context_window: default_selected_context_window(),
+            selected_context_window: String::new(),
+            ocr: OcrConfig::default(),
+            cert_installed: false,
         }
     }
 }
@@ -84,18 +133,14 @@ struct LegacySettings {
     base_url: String,
     #[serde(default)]
     api_key: String,
-    #[serde(default = "default_legacy_models")]
+    #[serde(default)]
     models: Vec<String>,
-    #[serde(default = "default_selected_model")]
+    #[serde(default)]
     selected_model: String,
     #[serde(default = "default_efforts")]
     supported_efforts: Vec<String>,
     #[serde(default)]
     selected_effort: String,
-}
-
-fn default_legacy_models() -> Vec<String> {
-    vec![DEFAULT_MODEL.to_string()]
 }
 
 pub fn context_window_tokens(label: &str) -> Option<u32> {
@@ -139,9 +184,44 @@ fn normalize_context_windows(raw: &[String]) -> Vec<String> {
     }
 }
 
+fn choice(value: &str, valid: &[&str], default: &str) -> String {
+    let trimmed = value.trim();
+    if valid.contains(&trimmed) {
+        trimmed.to_string()
+    } else {
+        default.to_string()
+    }
+}
+
+fn normalize_ocr(ocr: OcrConfig) -> OcrConfig {
+    OcrConfig {
+        mode: choice(&ocr.mode, &VALID_OCR_MODES, DEFAULT_OCR_MODE),
+        cloud_provider: choice(
+            &ocr.cloud_provider,
+            &VALID_CLOUD_PROVIDERS,
+            DEFAULT_CLOUD_PROVIDER,
+        ),
+        fallback_provider: choice(
+            &ocr.fallback_provider,
+            &VALID_FALLBACK_PROVIDERS,
+            DEFAULT_FALLBACK_PROVIDER,
+        ),
+        mineru: MineruCred {
+            token: ocr.mineru.token,
+        },
+        paddleocr: PaddleCred {
+            api_key: ocr.paddleocr.api_key,
+            url: ocr.paddleocr.url.trim().to_string(),
+            model: ocr.paddleocr.model.trim().to_string(),
+        },
+    }
+}
+
 pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let base_url = settings.base_url.trim().to_string();
     let api_key = settings.api_key;
+    let ocr = normalize_ocr(settings.ocr);
+    let cert_installed = settings.cert_installed;
 
     let mut models: Vec<ModelEntry> = Vec::new();
     for entry in &settings.models {
@@ -204,6 +284,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         selected_model,
         selected_effort,
         selected_context_window,
+        ocr,
+        cert_installed,
     })
 }
 
@@ -226,6 +308,8 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         selected_model: legacy.selected_model,
         selected_effort: legacy.selected_effort,
         selected_context_window: DEFAULT_CONTEXT_WINDOW.to_string(),
+        ocr: OcrConfig::default(),
+        cert_installed: false,
     }
 }
 
@@ -382,6 +466,22 @@ fn backup_corrupt_file(path: &Path) -> Result<PathBuf, String> {
     Ok(backup_path)
 }
 
+pub fn import_certificate_at(settings_path: &Path, cert_path: &Path) -> Result<Settings, String> {
+    let raw = fs::read(cert_path).map_err(|err| format!("读取证书文件失败：{err}"))?;
+    let payload = crate::certificate::decrypt(&raw)?;
+    let mut next =
+        load_settings_from(settings_path).or_else(|_| ensure_settings_file(settings_path))?;
+    crate::certificate::apply_payload(&mut next, &payload)?;
+    save_settings_to(settings_path, &next)
+}
+
+pub fn uninstall_certificate_at(settings_path: &Path) -> Result<Settings, String> {
+    let mut current =
+        load_settings_from(settings_path).or_else(|_| ensure_settings_file(settings_path))?;
+    current.cert_installed = false;
+    save_settings_to(settings_path, &current)
+}
+
 pub fn ensure_settings_file(path: &Path) -> Result<Settings, String> {
     if !path.exists() {
         let defaults = Settings::default();
@@ -432,17 +532,19 @@ mod tests {
         let defaults = Settings::default();
         assert_eq!(defaults.base_url, "");
         assert_eq!(defaults.api_key, "");
-        assert_eq!(
-            defaults.models,
-            vec![model_entry(
-                DEFAULT_MODEL,
-                &["low", "medium", "high", "xhigh", "max"],
-                &["200K", "400K", "1M"],
-            )]
-        );
-        assert_eq!(defaults.selected_model, DEFAULT_MODEL);
+        assert!(defaults.models.is_empty());
+        assert_eq!(defaults.selected_model, "");
         assert_eq!(defaults.selected_effort, "");
-        assert_eq!(defaults.selected_context_window, "400K");
+        assert_eq!(defaults.selected_context_window, "");
+        assert_eq!(defaults.ocr, OcrConfig::default());
+        assert_eq!(defaults.ocr.mode, "auto");
+        assert_eq!(defaults.ocr.cloud_provider, "mineru");
+        assert_eq!(defaults.ocr.fallback_provider, "paddleocr");
+        assert_eq!(defaults.ocr.mineru.token, "");
+        assert_eq!(defaults.ocr.paddleocr.api_key, "");
+        assert_eq!(defaults.ocr.paddleocr.url, "");
+        assert_eq!(defaults.ocr.paddleocr.model, "");
+        assert!(!defaults.cert_installed);
     }
 
     #[test]
@@ -459,6 +561,20 @@ mod tests {
             selected_model: "model-b".to_string(),
             selected_effort: "".to_string(),
             selected_context_window: "1M".to_string(),
+            ocr: OcrConfig {
+                mode: "local".to_string(),
+                cloud_provider: "paddleocr".to_string(),
+                fallback_provider: String::new(),
+                mineru: MineruCred {
+                    token: "dummy-token".to_string(),
+                },
+                paddleocr: PaddleCred {
+                    api_key: "dummy-key".to_string(),
+                    url: "https://paddle.example".to_string(),
+                    model: "ocr-model".to_string(),
+                },
+            },
+            cert_installed: true,
         };
         let saved = save_settings_to(&path, &settings).expect("save settings");
         assert_eq!(saved, settings);
@@ -552,6 +668,8 @@ mod tests {
         assert_eq!(migrated.selected_model, "model-b");
         assert_eq!(migrated.selected_effort, "high");
         assert_eq!(migrated.selected_context_window, "400K");
+        assert_eq!(migrated.ocr, OcrConfig::default());
+        assert!(!migrated.cert_installed);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -584,9 +702,11 @@ mod tests {
         write_plain_settings(&path, r#"{"base_url": "https://x.example/v1"}"#);
         let loaded = load_settings_from(&path).expect("load partial new");
         assert_eq!(loaded.base_url, "https://x.example/v1");
-        assert_eq!(loaded.models, Settings::default().models);
-        assert_eq!(loaded.selected_model, DEFAULT_MODEL);
-        assert_eq!(loaded.selected_context_window, "400K");
+        assert!(loaded.models.is_empty());
+        assert_eq!(loaded.selected_model, "");
+        assert_eq!(loaded.selected_context_window, "");
+        assert_eq!(loaded.ocr, OcrConfig::default());
+        assert!(!loaded.cert_installed);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -741,5 +861,153 @@ mod tests {
         assert_eq!(context_window_tokens(""), None);
         assert_eq!(context_window_tokens("2M"), None);
         assert_eq!(context_window_tokens("128000"), None);
+    }
+
+    fn fixture_cert_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/cert-sample.cert")
+    }
+
+    #[test]
+    fn validate_trims_ocr_choices_and_paddle_fields() {
+        let settings = Settings {
+            ocr: OcrConfig {
+                mode: " always ".to_string(),
+                cloud_provider: " paddleocr ".to_string(),
+                fallback_provider: " mineru ".to_string(),
+                mineru: MineruCred {
+                    token: " tok ".to_string(),
+                },
+                paddleocr: PaddleCred {
+                    api_key: " key ".to_string(),
+                    url: "  https://ocr.example/v1  ".to_string(),
+                    model: "  ocr-model  ".to_string(),
+                },
+            },
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(settings).expect("validate");
+        assert_eq!(normalized.ocr.mode, "always");
+        assert_eq!(normalized.ocr.cloud_provider, "paddleocr");
+        assert_eq!(normalized.ocr.fallback_provider, "mineru");
+        assert_eq!(normalized.ocr.mineru.token, " tok ");
+        assert_eq!(normalized.ocr.paddleocr.api_key, " key ");
+        assert_eq!(normalized.ocr.paddleocr.url, "https://ocr.example/v1");
+        assert_eq!(normalized.ocr.paddleocr.model, "ocr-model");
+    }
+
+    #[test]
+    fn validate_ocr_falls_back_on_invalid_and_keeps_empty_fallback() {
+        let invalid = Settings {
+            ocr: OcrConfig {
+                mode: "bogus".to_string(),
+                cloud_provider: "azure".to_string(),
+                fallback_provider: "notreal".to_string(),
+                ..OcrConfig::default()
+            },
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(invalid).expect("validate");
+        assert_eq!(normalized.ocr.mode, "auto");
+        assert_eq!(normalized.ocr.cloud_provider, "mineru");
+        assert_eq!(normalized.ocr.fallback_provider, "paddleocr");
+
+        let disabled = Settings {
+            ocr: OcrConfig {
+                fallback_provider: String::new(),
+                ..OcrConfig::default()
+            },
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(disabled).expect("validate");
+        assert_eq!(normalized.ocr.fallback_provider, "");
+    }
+
+    #[test]
+    fn import_certificate_merges_persists_and_marks_installed() {
+        let dir = temp_dir("cert-import");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let existing = Settings {
+            base_url: "https://old.example/v1".to_string(),
+            api_key: "sk-old-secret".to_string(),
+            models: vec![model_entry("old-model", &["low"], &["200K"])],
+            selected_model: "old-model".to_string(),
+            selected_context_window: "200K".to_string(),
+            ..Settings::default()
+        };
+        save_settings_to(&path, &existing).expect("seed settings");
+
+        let imported = import_certificate_at(&path, &fixture_cert_path()).expect("import");
+        assert!(imported.cert_installed);
+        assert_eq!(imported.base_url, "https://example.invalid");
+        assert_eq!(imported.api_key, "sk-dummy-cert");
+        assert_eq!(
+            imported.models,
+            vec![model_entry("demo-model", &["low", "high"], &["400K"])]
+        );
+        assert_eq!(imported.selected_model, "demo-model");
+        assert_eq!(imported.selected_effort, "low");
+        assert_eq!(imported.selected_context_window, "400K");
+        assert_eq!(imported.ocr.mode, "auto");
+        assert_eq!(imported.ocr.cloud_provider, "mineru");
+        assert_eq!(imported.ocr.fallback_provider, "paddleocr");
+        assert_eq!(imported.ocr.mineru.token, "dummy-mineru-token");
+        assert_eq!(imported.ocr.paddleocr.api_key, "dummy-paddleocr-key");
+        assert_eq!(imported.ocr.paddleocr.url, "https://example.invalid/paddle");
+        assert_eq!(imported.ocr.paddleocr.model, "demo-ocr-model");
+
+        let reloaded = load_settings_from(&path).expect("reload");
+        assert_eq!(reloaded, imported);
+        let raw = fs::read(&path).expect("read ciphertext");
+        assert!(!raw
+            .windows(b"sk-dummy-cert".len())
+            .any(|window| window == b"sk-dummy-cert"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_certificate_failure_keeps_existing_settings() {
+        let dir = temp_dir("cert-import-fail");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let existing = Settings {
+            base_url: "https://keep.example/v1".to_string(),
+            api_key: "sk-keep-secret".to_string(),
+            ..Settings::default()
+        };
+        save_settings_to(&path, &existing).expect("seed settings");
+        let before = fs::read(&path).expect("read before");
+
+        let bad_cert = dir.join("bad.cert");
+        fs::write(&bad_cert, b"PERCERT\x01not-a-real-cert").expect("write bad cert");
+        assert!(import_certificate_at(&path, &bad_cert).is_err());
+        assert!(import_certificate_at(&path, &dir.join("missing.cert")).is_err());
+
+        let after = fs::read(&path).expect("read after");
+        assert_eq!(before, after);
+        assert_eq!(load_settings_from(&path).expect("reload"), existing);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uninstall_certificate_keeps_values_and_unlocks() {
+        let dir = temp_dir("cert-uninstall");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let imported = import_certificate_at(&path, &fixture_cert_path()).expect("import");
+        assert!(imported.cert_installed);
+
+        let uninstalled = uninstall_certificate_at(&path).expect("uninstall");
+        assert!(!uninstalled.cert_installed);
+        assert_eq!(uninstalled.base_url, imported.base_url);
+        assert_eq!(uninstalled.api_key, imported.api_key);
+        assert_eq!(uninstalled.models, imported.models);
+        assert_eq!(uninstalled.selected_model, imported.selected_model);
+        assert_eq!(
+            uninstalled.selected_context_window,
+            imported.selected_context_window
+        );
+        assert_eq!(uninstalled.ocr, imported.ocr);
+
+        let reloaded = load_settings_from(&path).expect("reload");
+        assert_eq!(reloaded, uninstalled);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
