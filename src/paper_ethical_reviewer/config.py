@@ -47,6 +47,8 @@ _FORENSICS_STR_KEYS = frozenset(
 _BOOL_TRUE_VALUES = frozenset({"true", "1"})
 _BOOL_FALSE_VALUES = frozenset({"false", "0"})
 _OCR_MODE_VALUES = frozenset({"auto", "always", "local"})
+_VISION_DPI_VALUES = frozenset({100, 150, 200})
+_VISION_MAX_IMAGES = 10
 _CLOUD_PROVIDER_VALUES = frozenset({"mineru", "paddleocr"})
 _FALLBACK_PROVIDER_VALUES = frozenset({"", "mineru", "paddleocr"})
 _SECRET_HINT = "密钥请用 config set-key 保存。"
@@ -88,7 +90,7 @@ class PathsConfig(_Section):
     cache_dir: str = ""
 
 
-class VisionConfig(_Section):
+class ForensicsVisionConfig(_Section):
     """取证视觉端点配置（密钥走凭据管理器，不写入配置）。"""
 
     base_url: str = ""
@@ -101,7 +103,15 @@ class ForensicsConfig(_Section):
     enabled: bool = False
     seed_budget: int = Field(default=DEFAULT_SEED_BUDGET, gt=0)
     time_budget_s: int = Field(default=DEFAULT_TIME_BUDGET_S, gt=0)
-    vision: VisionConfig = Field(default_factory=VisionConfig)
+    vision: ForensicsVisionConfig = Field(default_factory=ForensicsVisionConfig)
+
+
+class VisionConfig(_Section):
+    """主审查多模态（页面渲染图像）配置。"""
+
+    enabled: bool = True
+    dpi: Literal[100, 150, 200] = 150
+    max_images_per_request: int = Field(default=8, ge=1, le=10)
 
 
 class AppConfig(BaseModel):
@@ -113,6 +123,7 @@ class AppConfig(BaseModel):
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
     forensics: ForensicsConfig = Field(default_factory=ForensicsConfig)
+    vision: VisionConfig = Field(default_factory=VisionConfig)
 
 
 def default_config_path() -> Path:
@@ -269,6 +280,21 @@ def set_value(cfg: AppConfig, dotted_key: str, value: str) -> AppConfig:
         data["forensics"][section][field] = value
     elif dotted_key == "forensics.enabled":
         data["forensics"]["enabled"] = _parse_bool(dotted_key, value)
+    elif dotted_key == "vision.enabled":
+        data["vision"]["enabled"] = _parse_bool(dotted_key, value)
+    elif dotted_key == "vision.dpi":
+        number = _parse_positive_int(dotted_key, value)
+        if number not in _VISION_DPI_VALUES:
+            raise ConfigError(f"vision.dpi 仅允许 100|150|200，收到: {value!r}")
+        data["vision"]["dpi"] = number
+    elif dotted_key == "vision.max_images_per_request":
+        number = _parse_positive_int(dotted_key, value)
+        if number > _VISION_MAX_IMAGES:
+            raise ConfigError(
+                f"vision.max_images_per_request 仅允许 1~"
+                f"{_VISION_MAX_IMAGES}，收到: {value!r}"
+            )
+        data["vision"]["max_images_per_request"] = number
     elif dotted_key == "ocr.mode":
         if value not in _OCR_MODE_VALUES:
             raise ConfigError(

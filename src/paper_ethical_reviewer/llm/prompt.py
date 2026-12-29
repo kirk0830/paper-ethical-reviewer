@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from paper_ethical_reviewer.render import PageImage, image_data_url
 
 DEFAULT_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent / "defaults" / "default_prompt.md"
@@ -52,11 +56,13 @@ class PaperDocument:
         role: 文档角色，``"main"`` 或 ``"si"``。
         filename: 仅文件名，如 ``"main.pdf"``。
         markdown: 含 ``<!-- page: N -->`` 页码锚点的 Markdown 文本。
+        images: 与页码锚点对应的页面渲染图像；空表示纯文本。
     """
 
     role: str
     filename: str
     markdown: str
+    images: tuple[PageImage, ...] = ()
 
 
 def load_prompt(
@@ -105,11 +111,111 @@ def prompt_sha256(prompt: str) -> str:
     return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
+_PAGE_ANCHOR_RE = re.compile(r"<!--\s*page:\s*(\d+)\s*-->")
+
+
+def _split_pages(markdown: str) -> list[tuple[int | None, str]]:
+    """按页码锚点把 Markdown 拆为（页码, 文本）段。
+
+    Args:
+        markdown: 含 ``<!-- page: N -->`` 锚点的 Markdown。
+
+    Returns:
+        段列表；首段页码为 None（锚点前的前言）。
+    """
+    matches = list(_PAGE_ANCHOR_RE.finditer(markdown))
+    if not matches:
+        return [(None, markdown)]
+    segments: list[tuple[int | None, str]] = []
+    preamble = markdown[: matches[0].start()]
+    if preamble:
+        segments.append((None, preamble))
+    for index, match in enumerate(matches):
+        end = (
+            matches[index + 1].start()
+            if index + 1 < len(matches)
+            else len(markdown)
+        )
+        segments.append((int(match.group(1)), markdown[match.start() : end]))
+    return segments
+
+
+def _image_part(image: PageImage) -> dict[str, Any]:
+    """构造单个图像内容部分。
+
+    Args:
+        image: 页面图像。
+
+    Returns:
+        OpenAI 兼容的 ``image_url`` 内容部分。
+    """
+    return {
+        "type": "image_url",
+        "image_url": {"url": image_data_url(image.png_bytes)},
+    }
+
+
+def _document_parts(doc: PaperDocument) -> list[dict[str, Any]]:
+    """把单份文档拼为图文交错的内容部分列表。
+
+    Args:
+        doc: 论文文档。
+
+    Returns:
+        内容部分列表；无图像时为单个文本部分。
+    """
+    if not doc.images:
+        text = (
+            f"<<<DOC role={doc.role} file={doc.filename}>>>\n"
+            f"{doc.markdown.strip()}\n"
+            "<<<END DOC>>>"
+        )
+        return [{"type": "text", "text": text}]
+    by_page: dict[int, list[PageImage]] = {}
+    for image in doc.images:
+        by_page.setdefault(image.page_no, []).append(image)
+    parts: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": f"<<<DOC role={doc.role} file={doc.filename}>>>\n",
+        }
+    ]
+    used_pages: set[int] = set()
+    for page_no, text in _split_pages(doc.markdown):
+        if text:
+            parts.append({"type": "text", "text": text})
+        if page_no is None:
+            continue
+        for image in by_page.get(page_no, []):
+            used_pages.add(page_no)
+            parts.append(
+                {
+                    "type": "text",
+                    "text": (f"[页面图像：{doc.filename} 第 {page_no} 页]\n"),
+                }
+            )
+            parts.append(_image_part(image))
+    for page_no in sorted(set(by_page) - used_pages):
+        for image in by_page[page_no]:
+            parts.append(
+                {
+                    "type": "text",
+                    "text": (f"[页面图像：{doc.filename} 第 {page_no} 页]\n"),
+                }
+            )
+            parts.append(_image_part(image))
+    parts.append({"type": "text", "text": "\n<<<END DOC>>>"})
+    return parts
+
+
 def build_messages(
     prompt: str,
     documents: Sequence[PaperDocument],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """拼装 system 与 user 消息。
+
+    无任何页面图像时 user ``content`` 为纯文本字符串（与旧版完全一致）；
+    含页面图像时为图文交错的内容部分数组，图像紧跟对应页码锚点文本。
 
     Args:
         prompt: 审查标准文本。
@@ -118,16 +224,31 @@ def build_messages(
     Returns:
         含 system 与 user 两条消息的列表。
     """
-    blocks = [
-        f"<<<DOC role={doc.role} file={doc.filename}>>>\n"
-        f"{doc.markdown.strip()}\n"
-        "<<<END DOC>>>"
-        for doc in documents
+    if not any(doc.images for doc in documents):
+        blocks = [
+            f"<<<DOC role={doc.role} file={doc.filename}>>>\n"
+            f"{doc.markdown.strip()}\n"
+            "<<<END DOC>>>"
+            for doc in documents
+        ]
+        user_content = f"## 审查标准\n{prompt}\n\n## 论文文本\n" + "\n\n".join(
+            blocks
+        )
+        return [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_content},
+        ]
+    parts: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": f"## 审查标准\n{prompt}\n\n## 论文文本\n",
+        }
     ]
-    user_content = f"## 审查标准\n{prompt}\n\n## 论文文本\n" + "\n\n".join(
-        blocks
-    )
+    for index, doc in enumerate(documents):
+        if index > 0:
+            parts.append({"type": "text", "text": "\n\n"})
+        parts.extend(_document_parts(doc))
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_content},
+        {"role": "user", "content": parts},
     ]

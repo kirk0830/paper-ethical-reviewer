@@ -364,3 +364,120 @@ def test_constructor_rejects_empty_fields(kwargs: dict[str, str]) -> None:
     """base_url / api_key / model 任一为空抛出 ValueError。"""
     with pytest.raises(ValueError):
         LlmClient(**kwargs)
+
+
+def test_multimodal_content_parts_passthrough() -> None:
+    """Messages 的 content 可为 parts 数组（text + image_url）。"""
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "看图"},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "data:image/png;base64,AAAA",
+                    },
+                },
+            ],
+        }
+    ]
+    client, requests, _ = _make_client(
+        lambda request: httpx.Response(200, json=_ok_body())
+    )
+    client.chat(messages)
+    payload = _json_body(requests[0])
+    assert payload["messages"] == messages
+    assert "max_tokens" not in payload
+
+
+def test_max_tokens_included_only_when_given() -> None:
+    """max_tokens 仅显式给出时传入请求体。"""
+    client, requests, _ = _make_client(
+        lambda request: httpx.Response(200, json=_ok_body())
+    )
+    client.chat(_MESSAGES, max_tokens=3000)
+    assert _json_body(requests[0])["max_tokens"] == 3000
+    client.chat(_MESSAGES, max_tokens=0)
+    assert "max_tokens" not in _json_body(requests[1])
+
+
+def test_finish_length_empty_retries_once_with_larger_budget() -> None:
+    """finish=length 且正文为空时增大 max_tokens 重试一次成功。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _json_body(request)
+        bodies.append(payload)
+        if len(bodies) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": ""},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 700},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "{}"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 50},
+            },
+        )
+
+    client, requests, sleeps = _make_client(handler)
+    response = client.chat(_MESSAGES)
+    assert response.content == "{}"
+    assert response.finish_reason == "stop"
+    assert len(requests) == 2
+    assert "max_tokens" not in bodies[0]
+    assert bodies[1]["max_tokens"] >= 3000
+    assert sleeps == []
+
+
+def test_finish_length_empty_twice_raises_llm_error() -> None:
+    """重试一次仍 finish=length 空正文时抛出 LlmError。"""
+    body = {
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "   "},
+                "finish_reason": "length",
+            }
+        ]
+    }
+    client, requests, _ = _make_client(
+        lambda request: httpx.Response(200, json=body)
+    )
+    with pytest.raises(LlmError):
+        client.chat(_MESSAGES, max_tokens=3000)
+    assert len(requests) == 2
+    assert _json_body(requests[1])["max_tokens"] >= 6000
+
+
+def test_finish_length_with_content_is_accepted() -> None:
+    """finish=length 但有正文时正常返回，不触发重试。"""
+    body = {
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "部分正文"},
+                "finish_reason": "length",
+            }
+        ]
+    }
+    client, requests, _ = _make_client(
+        lambda request: httpx.Response(200, json=body)
+    )
+    response = client.chat(_MESSAGES)
+    assert response.content == "部分正文"
+    assert response.finish_reason == "length"
+    assert len(requests) == 1

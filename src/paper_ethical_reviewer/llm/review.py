@@ -13,6 +13,7 @@ from paper_ethical_reviewer.llm.client import LlmClient, LlmResponse, LlmUsage
 from paper_ethical_reviewer.llm.prompt import (
     SYSTEM_PROMPT,
     PaperDocument,
+    _split_pages,
     build_messages,
 )
 from paper_ethical_reviewer.llm.schema import (
@@ -29,6 +30,9 @@ _REPAIR_USER_TEMPLATE = (
 _CHAR_OVERLAP = 200
 _BUDGET_MARGIN = 256
 _MIN_CHUNK_BUDGET = 512
+DEFAULT_MAX_IMAGES_PER_REQUEST = 8
+MAX_IMAGES_HARD_LIMIT = 10
+_IMAGE_TOKENS_BY_DPI: dict[int, int] = {100: 596, 150: 982, 200: 982}
 _SUMMARY_LIMIT = 1000
 _QUOTE_KEY_LIMIT = 80
 _RISK_ORDER: dict[RiskLevel, int] = {
@@ -84,6 +88,28 @@ class ReviewMeta:
     repair_retries: int
     raw_outputs: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    image_batches: tuple[tuple[str, tuple[int, ...]], ...] = ()
+
+    @property
+    def image_count(self) -> int:
+        """返回送入审查请求的图像总张数。
+
+        Returns:
+            各批次图像页数之和。
+        """
+        return sum(len(pages) for _, pages in self.image_batches)
+
+
+def estimate_image_tokens(dpi: int) -> int:
+    """按实测矩阵估算单页图像 token 数。
+
+    Args:
+        dpi: 渲染 DPI。
+
+    Returns:
+        单页图像 token 估算值（未知 DPI 时取 150 档上限）。
+    """
+    return _IMAGE_TOKENS_BY_DPI.get(int(dpi), 982)
 
 
 def estimate_tokens(text: str) -> int:
@@ -345,6 +371,9 @@ class _RunState:
     repair_retries: int = 0
     raw_outputs: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    image_batches: list[tuple[str, tuple[int, ...]]] = field(
+        default_factory=list
+    )
 
     def record(self, response: LlmResponse) -> None:
         """记录一次成功的 LLM 调用。
@@ -376,7 +405,116 @@ class _RunState:
             repair_retries=self.repair_retries,
             raw_outputs=tuple(self.raw_outputs),
             warnings=tuple(self.warnings),
+            image_batches=tuple(self.image_batches),
         )
+
+    def record_image_batch(self, doc: PaperDocument) -> None:
+        """记录一次含图像请求的文档与图像页归属。
+
+        Args:
+            doc: 送入该次请求的文档。
+        """
+        if not doc.images:
+            return
+        pages = tuple(sorted({image.page_no for image in doc.images}))
+        self.image_batches.append((doc.filename, pages))
+
+
+def _vision_chunks(
+    documents: Sequence[PaperDocument],
+    *,
+    budget: int,
+    max_images: int,
+    image_tokens: int,
+) -> list[PaperDocument]:
+    """按页与图像数上限把文档切分为请求批次。
+
+    含图像的文档按页码锚点拆页后贪心装批：单批图像数不超过
+    ``max_images``，且文本估算 + 图像 token 不超过 ``budget``。无图像的
+    文档沿用文本切块逻辑。
+
+    Args:
+        documents: 文档序列。
+        budget: 单批 token 预算（文本 + 图像）。
+        max_images: 单批图像数上限。
+        image_tokens: 单页图像 token 估算值。
+
+    Returns:
+        批次文档列表，顺序与输入一致。
+    """
+    batches: list[PaperDocument] = []
+    for doc in documents:
+        if not doc.images:
+            for piece in _chunk_markdown(doc.markdown, budget):
+                batches.append(
+                    PaperDocument(
+                        role=doc.role,
+                        filename=doc.filename,
+                        markdown=piece,
+                    )
+                )
+            continue
+        images_by_page: dict[int, list] = {}
+        for image in doc.images:
+            images_by_page.setdefault(image.page_no, []).append(image)
+        units: list[tuple[str, tuple]] = []
+        for page_no, text in _split_pages(doc.markdown):
+            page_images = tuple(
+                images_by_page.get(page_no, []) if page_no is not None else ()
+            )
+            piece_budget = budget - len(page_images) * image_tokens
+            if estimate_tokens(text) <= max(piece_budget, _MIN_CHUNK_BUDGET):
+                units.append((text, page_images))
+                continue
+            sub_budget = max(
+                piece_budget - _BUDGET_MARGIN,
+                _MIN_CHUNK_BUDGET,
+            )
+            pieces = _chunk_markdown(text, sub_budget)
+            for index, piece in enumerate(pieces):
+                units.append((piece, page_images if index == 0 else ()))
+        current_text = ""
+        current_images: list = []
+        current_tokens = 0
+
+        def flush(
+            doc_role: str = doc.role,
+            doc_name: str = doc.filename,
+        ) -> None:
+            nonlocal current_text, current_images, current_tokens
+            if not current_text:
+                return
+            batches.append(
+                PaperDocument(
+                    role=doc_role,
+                    filename=doc_name,
+                    markdown=current_text,
+                    images=tuple(current_images),
+                )
+            )
+            current_text = ""
+            current_images = []
+            current_tokens = 0
+
+        for text, unit_images in units:
+            unit_tokens = (
+                estimate_tokens(text) + len(unit_images) * image_tokens
+            )
+            if current_text and (
+                len(current_images) + len(unit_images) > max_images
+                or current_tokens + unit_tokens > budget
+            ):
+                flush()
+            if not current_text:
+                current_text = text
+                current_images = list(unit_images)
+                current_tokens = unit_tokens
+            else:
+                current_text += text
+                current_images.extend(unit_images)
+                current_tokens += unit_tokens
+        flush()
+    return batches
 
 
 class ReviewEngine:
@@ -388,6 +526,8 @@ class ReviewEngine:
         *,
         context_window: int = 128000,
         output_reserve_tokens: int = 4000,
+        max_images_per_request: int = DEFAULT_MAX_IMAGES_PER_REQUEST,
+        vision_dpi: int = 150,
     ) -> None:
         """初始化审查引擎。
 
@@ -395,10 +535,25 @@ class ReviewEngine:
             client: LLM 客户端。
             context_window: 模型上下文窗口 token 数。
             output_reserve_tokens: 为模型输出预留的 token 数。
+            max_images_per_request: 单次请求图像数上限（1~10）。
+            vision_dpi: 视觉渲染 DPI，用于图像 token 估算。
+
+        Raises:
+            ValueError: 图像数上限不在 1~10 之间。
         """
+        if (
+            isinstance(max_images_per_request, bool)
+            or not 1 <= max_images_per_request <= MAX_IMAGES_HARD_LIMIT
+        ):
+            raise ValueError(
+                f"max_images_per_request 仅允许 1~"
+                f"{MAX_IMAGES_HARD_LIMIT}，收到: {max_images_per_request!r}"
+            )
         self.client = client
         self.context_window = context_window
         self.output_reserve_tokens = output_reserve_tokens
+        self.max_images_per_request = max_images_per_request
+        self.vision_dpi = vision_dpi
 
     def _fits_single(
         self,
@@ -416,6 +571,8 @@ class ReviewEngine:
         """
         total = estimate_tokens(SYSTEM_PROMPT) + estimate_tokens(prompt)
         total += sum(estimate_tokens(doc.markdown) for doc in documents)
+        image_count = sum(len(doc.images) for doc in documents)
+        total += image_count * estimate_image_tokens(self.vision_dpi)
         total += self.output_reserve_tokens
         return total <= self.context_window
 
@@ -540,22 +697,36 @@ class ReviewEngine:
             ReviewParseError: 解析与修复重试均失败。
         """
         state = _RunState()
-        if self._fits_single(prompt, documents):
+        total_images = sum(len(doc.images) for doc in documents)
+        if total_images <= self.max_images_per_request and self._fits_single(
+            prompt, documents
+        ):
+            for doc in documents:
+                state.record_image_batch(doc)
             result = self._review_chunk(prompt, documents, state)
             return result, state.to_meta("single")
         budget = self._chunk_budget(prompt)
-        chunks: list[PaperDocument] = []
-        for doc in documents:
-            for piece in _chunk_markdown(doc.markdown, budget):
-                chunks.append(
-                    PaperDocument(
-                        role=doc.role,
-                        filename=doc.filename,
-                        markdown=piece,
+        if total_images == 0:
+            chunks: list[PaperDocument] = []
+            for doc in documents:
+                for piece in _chunk_markdown(doc.markdown, budget):
+                    chunks.append(
+                        PaperDocument(
+                            role=doc.role,
+                            filename=doc.filename,
+                            markdown=piece,
+                        )
                     )
-                )
-        partials = [
-            self._review_chunk(prompt, [chunk], state) for chunk in chunks
-        ]
+        else:
+            chunks = _vision_chunks(
+                documents,
+                budget=budget,
+                max_images=self.max_images_per_request,
+                image_tokens=estimate_image_tokens(self.vision_dpi),
+            )
+        partials: list[ReviewResult] = []
+        for chunk in chunks:
+            state.record_image_batch(chunk)
+            partials.append(self._review_chunk(prompt, [chunk], state))
         result = self._merge(partials, state)
         return result, state.to_meta("map-reduce")

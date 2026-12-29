@@ -446,3 +446,48 @@ def test_apply_env_overrides_forensics_with_llm_fields() -> None:
     assert updated.forensics.vision.model == "vlm"
     assert cfg.forensics.enabled is False
     assert cfg.forensics.vision.model == ""
+
+
+def _vision_cfg() -> AppConfig:
+    """构造带初始视觉取值的配置。"""
+    return AppConfig(
+        vision={"enabled": False, "dpi": 100, "max_images_per_request": 6}
+    )
+
+
+def test_apply_env_overrides_vision_enabled_and_dpi() -> None:
+    """PAPER_REVIEW_VISION_ENABLED/DPI 覆盖视觉配置并去空白。"""
+    from paper_ethical_reviewer.env_overrides import (
+        ENV_VISION_DPI,
+        ENV_VISION_ENABLED,
+    )
+
+    cfg = _vision_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {ENV_VISION_ENABLED: " true ", ENV_VISION_DPI: " 150 "},
+    )
+    assert updated.vision.enabled is True
+    assert updated.vision.dpi == 150
+    assert cfg.vision.enabled is False
+    assert cfg.vision.dpi == 100
+    off = apply_env_overrides(cfg, {ENV_VISION_ENABLED: "0"})
+    assert off.vision.enabled is False
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "yes", "2", "bogus"])
+def test_apply_env_overrides_vision_enabled_invalid_keeps(raw: str) -> None:
+    """非法视觉开关取值忽略并保留原值。"""
+    from paper_ethical_reviewer.env_overrides import ENV_VISION_ENABLED
+
+    updated = apply_env_overrides(_vision_cfg(), {ENV_VISION_ENABLED: raw})
+    assert updated.vision.enabled is False
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "72", "300", "abc", "150.0"])
+def test_apply_env_overrides_vision_dpi_invalid_keeps(raw: str) -> None:
+    """非法/非白名单 DPI 忽略并保留原值。"""
+    from paper_ethical_reviewer.env_overrides import ENV_VISION_DPI
+
+    updated = apply_env_overrides(_vision_cfg(), {ENV_VISION_DPI: raw})
+    assert updated.vision.dpi == 100

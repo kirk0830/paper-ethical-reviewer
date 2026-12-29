@@ -15,6 +15,10 @@ import httpx
 
 _ERROR_BODY_LIMIT = 300
 _BACKOFF_CAP_S = 30
+_LENGTH_RETRY_MIN_TOKENS = 6000
+
+Message = Mapping[str, Any]
+ContentPart = Mapping[str, Any]
 
 
 class LlmError(RuntimeError):
@@ -29,6 +33,10 @@ class LlmError(RuntimeError):
         """
         super().__init__(message)
         self.status_code = status_code
+
+
+class LlmLengthExhaustedError(LlmError):
+    """生成预算耗尽：``finish_reason=length`` 且正文为空。"""
 
 
 @dataclass(frozen=True)
@@ -52,11 +60,13 @@ class LlmResponse:
         content: ``choices[0].message.content`` 原始文本。
         usage: token 用量，缺省字段记为 0。
         model: 响应中的模型名，缺失时为 None。
+        finish_reason: ``choices[0].finish_reason``，缺失时为 None。
     """
 
     content: str
     usage: LlmUsage
     model: str | None = None
+    finish_reason: str | None = None
 
 
 def _as_int(value: Any) -> int:
@@ -146,15 +156,17 @@ class LlmClient:
 
     def _build_payload(
         self,
-        messages: Sequence[Mapping[str, str]],
+        messages: Sequence[Message],
         *,
         response_format_json: bool,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         """构造请求体。
 
         Args:
-            messages: 消息序列。
+            messages: 消息序列（content 可为字符串或多模态 parts 数组）。
             response_format_json: 是否尝试启用 JSON 输出模式。
+            max_tokens: 可选生成长度上限；None 时不传（服务端默认）。
 
         Returns:
             可直接 JSON 序列化的请求体字典。
@@ -165,6 +177,8 @@ class LlmClient:
         }
         if self._reasoning_effort:
             payload["reasoning_effort"] = self._reasoning_effort
+        if max_tokens is not None and max_tokens > 0:
+            payload["max_tokens"] = max_tokens
         if response_format_json and self._json_mode_supported:
             payload["response_format"] = {"type": "json_object"}
         return payload
@@ -203,7 +217,14 @@ class LlmClient:
             first = choices[0]
         message = first.get("message") if first is not None else None
         content = message.get("content") if isinstance(message, dict) else None
+        finish_raw = first.get("finish_reason") if first is not None else None
+        finish = finish_raw if isinstance(finish_raw, str) else None
         if not isinstance(content, str) or not content.strip():
+            if finish == "length":
+                raise LlmLengthExhaustedError(
+                    "LLM 生成预算耗尽（finish_reason=length）且正文为空",
+                    status_code=response.status_code,
+                )
             raise LlmError(
                 "LLM 响应缺少非空的 choices[0].message.content",
                 status_code=response.status_code,
@@ -220,20 +241,25 @@ class LlmClient:
             content=content,
             usage=usage,
             model=model if isinstance(model, str) else None,
+            finish_reason=finish,
         )
 
     def chat(
         self,
-        messages: Sequence[Mapping[str, str]],
+        messages: Sequence[Message],
         *,
         response_format_json: bool = True,
+        max_tokens: int | None = None,
     ) -> LlmResponse:
         """发起一次 chat completions 调用。
 
         Args:
-            messages: OpenAI 格式消息序列。
+            messages: OpenAI 格式消息序列；content 可为字符串或多模态
+                parts 数组（``text`` 与 ``image_url``）。
             response_format_json: 是否先尝试 ``{"type": "json_object"}``；
                 若服务端以 400/422 拒绝，则本客户端后续调用不再传该字段。
+            max_tokens: 可选生成长度上限；默认 None 不传（服务端默认），
+                不得设置过小上限（推理 token 计入 completion）。
 
         Returns:
             解析后的响应。
@@ -246,6 +272,7 @@ class LlmClient:
             "Content-Type": "application/json",
         }
         attempt = 0
+        length_retried = False
         with httpx.Client(
             timeout=self._timeout_s,
             transport=self._transport,
@@ -254,6 +281,7 @@ class LlmClient:
                 payload = self._build_payload(
                     messages,
                     response_format_json=response_format_json,
+                    max_tokens=max_tokens,
                 )
                 try:
                     response = http.post(
@@ -290,4 +318,13 @@ class LlmClient:
                         f"{self._body_summary(response)}",
                         status_code=status,
                     )
-                return self._parse_response(response)
+                try:
+                    return self._parse_response(response)
+                except LlmLengthExhaustedError:
+                    if length_retried:
+                        raise
+                    length_retried = True
+                    max_tokens = max(
+                        _LENGTH_RETRY_MIN_TOKENS,
+                        (max_tokens or 0) * 2,
+                    )

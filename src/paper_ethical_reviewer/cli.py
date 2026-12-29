@@ -267,6 +267,13 @@ def review(
             help="覆盖 forensics.enabled（仅本次运行，默认用配置值）。",
         ),
     ] = None,
+    vision: Annotated[
+        bool | None,
+        typer.Option(
+            "--vision/--no-vision",
+            help="覆盖 vision.enabled（仅本次运行，默认用配置值）。",
+        ),
+    ] = None,
     no_cache: Annotated[
         bool,
         typer.Option("--no-cache", help="忽略抽取缓存强制重抽。"),
@@ -320,6 +327,8 @@ def review(
         cfg.ocr.mode = ocr
     if forensics is not None:
         cfg.forensics.enabled = forensics
+    if vision is not None:
+        cfg.vision.enabled = vision
     try:
         prompt_text = load_prompt(
             prompt_text=prompt,

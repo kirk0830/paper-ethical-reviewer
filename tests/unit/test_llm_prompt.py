@@ -120,3 +120,97 @@ def test_system_prompt_contains_schema_hints() -> None:
         '"limitations"',
     ):
         assert token in SYSTEM_PROMPT
+
+
+def _page_image(page_no: int, marker: bytes = b"PNG") -> object:
+    """构造用于消息拼装的合成页面图像。
+
+    Args:
+        page_no: 页码。
+        marker: PNG 字节内容。
+
+    Returns:
+        PageImage 实例。
+    """
+    from paper_ethical_reviewer.render import PageImage
+
+    return PageImage(
+        page_no=page_no,
+        png_bytes=b"\x89PNG\r\n\x1a\n" + marker,
+        width_px=10,
+        height_px=10,
+        dpi=150,
+    )
+
+
+def test_build_messages_without_images_keeps_string_content() -> None:
+    """无图像时 user content 仍为纯文本字符串。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n正文",
+    )
+    messages = build_messages("标准", [doc])
+    assert isinstance(messages[1]["content"], str)
+
+
+def test_build_messages_interleaves_images_by_page_anchor() -> None:
+    """含图像时 user content 为 parts 数组，图像紧跟对应页码文本。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown=(
+            "<!-- page: 1 -->\n第一页文本\n<!-- page: 2 -->\n第二页文本\n"
+        ),
+        images=(_page_image(2), _page_image(1)),
+    )
+    messages = build_messages("标准", [doc])
+    content = messages[1]["content"]
+    assert isinstance(content, list)
+    texts = [part["text"] for part in content if part["type"] == "text"]
+    joined = "".join(texts)
+    assert "## 审查标准\n标准" in joined
+    assert "<<<DOC role=main file=main.pdf>>>" in joined
+    assert "<<<END DOC>>>" in joined
+    assert "第一页文本" in joined
+    assert "第二页文本" in joined
+    image_parts = [part for part in content if part["type"] == "image_url"]
+    assert len(image_parts) == 2
+    for part in image_parts:
+        assert part["image_url"]["url"].startswith("data:image/png;base64,")
+    p1_label = next(
+        index
+        for index, part in enumerate(content)
+        if part["type"] == "text" and "第 1 页" in part["text"]
+    )
+    p2_label = next(
+        index
+        for index, part in enumerate(content)
+        if part["type"] == "text" and "第 2 页" in part["text"]
+    )
+    assert content[p1_label + 1]["type"] == "image_url"
+    assert content[p2_label + 1]["type"] == "image_url"
+    assert p1_label < p2_label
+    assert "第一页文本" in "".join(
+        part["text"] for part in content[:p1_label] if part["type"] == "text"
+    )
+
+
+def test_build_messages_mixed_documents_with_and_without_images() -> None:
+    """主文含图、SI 无图时两者依次进入 parts。"""
+    main_doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n主文",
+        images=(_page_image(1),),
+    )
+    si_doc = PaperDocument(
+        role="si",
+        filename="si.pdf",
+        markdown="<!-- page: 1 -->\n补充材料",
+    )
+    content = build_messages("标准", [main_doc, si_doc])[1]["content"]
+    assert isinstance(content, list)
+    joined = "".join(part["text"] for part in content if part["type"] == "text")
+    assert joined.index("主文") < joined.index("补充材料")
+    assert sum(1 for part in content if part["type"] == "image_url") == 1

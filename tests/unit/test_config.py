@@ -11,6 +11,7 @@ from paper_ethical_reviewer.config import (
     AppConfig,
     ConfigError,
     ForensicsConfig,
+    ForensicsVisionConfig,
     VisionConfig,
     default_cache_root,
     default_config_path,
@@ -232,7 +233,7 @@ def test_forensics_config_defaults() -> None:
     assert cfg.enabled is False
     assert cfg.seed_budget == 100000
     assert cfg.time_budget_s == 600
-    assert isinstance(cfg.vision, VisionConfig)
+    assert isinstance(cfg.vision, ForensicsVisionConfig)
     assert cfg.vision.base_url == ""
     assert cfg.vision.model == ""
 
@@ -322,3 +323,54 @@ def test_forensics_save_load_round_trip(tmp_path: Path) -> None:
     assert loaded == cfg
     assert loaded.forensics.enabled is True
     assert loaded.forensics.vision.model == "vlm"
+
+
+def test_vision_config_defaults() -> None:
+    """主审查视觉默认开启、DPI 150、单请求 8 图。"""
+    cfg = AppConfig()
+    assert cfg.vision.enabled is True
+    assert cfg.vision.dpi == 150
+    assert cfg.vision.max_images_per_request == 8
+    assert isinstance(cfg.vision, VisionConfig)
+
+
+@pytest.mark.parametrize("dpi", [100, 150, 200])
+def test_set_value_vision_dpi_whitelist(dpi: int) -> None:
+    """vision.dpi 仅接受 100/150/200。"""
+    cfg = set_value(AppConfig(), "vision.dpi", str(dpi))
+    assert cfg.vision.dpi == dpi
+
+
+@pytest.mark.parametrize("bad", ["0", "72", "300", "abc", ""])
+def test_set_value_vision_dpi_invalid_raises(bad: str) -> None:
+    """非法 vision.dpi 取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), "vision.dpi", bad)
+
+
+def test_set_value_vision_enabled_and_max_images() -> None:
+    """vision.enabled 布尔与 max_images_per_request 1~10 可写入。"""
+    cfg = AppConfig()
+    assert set_value(cfg, "vision.enabled", "false").vision.enabled is False
+    assert set_value(cfg, "vision.enabled", "1").vision.enabled is True
+    for value in (1, 8, 10):
+        updated = set_value(cfg, "vision.max_images_per_request", str(value))
+        assert updated.vision.max_images_per_request == value
+
+
+@pytest.mark.parametrize("bad", ["0", "11", "-1", "abc", ""])
+def test_set_value_vision_max_images_invalid_raises(bad: str) -> None:
+    """vision.max_images_per_request 超出 1~10 抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), "vision.max_images_per_request", bad)
+
+
+def test_vision_config_rejects_invalid_loaded_values(tmp_path: Path) -> None:
+    """配置文件中非法 dpi 或图像上限加载时抛出 ConfigError。"""
+    path = tmp_path / "bad.toml"
+    path.write_text("[vision]\ndpi = 300\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+    path.write_text("[vision]\nmax_images_per_request = 11\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)

@@ -660,3 +660,179 @@ def test_budget_too_small_raises_value_error() -> None:
     )
     with pytest.raises(ValueError):
         engine.review(_PROMPT, [doc])
+
+
+def _synthetic_page_image(page_no: int) -> Any:
+    """构造合成页面图像。
+
+    Args:
+        page_no: 页码。
+
+    Returns:
+        PageImage 实例。
+    """
+    from paper_ethical_reviewer.render import PageImage
+
+    return PageImage(
+        page_no=page_no,
+        png_bytes=b"\x89PNG\r\n\x1a\n" + bytes([page_no]),
+        width_px=10,
+        height_px=10,
+        dpi=150,
+    )
+
+
+def _paged_doc(pages: int) -> PaperDocument:
+    """构造指定页数、每页带短文本与图像的文档。
+
+    Args:
+        pages: 页数。
+
+    Returns:
+        PaperDocument 实例。
+    """
+    markdown = "".join(
+        f"<!-- page: {n} -->\n第{n}页短文本。\n" for n in range(1, pages + 1)
+    )
+    images = tuple(_synthetic_page_image(n) for n in range(1, pages + 1))
+    return PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown=markdown,
+        images=images,
+    )
+
+
+def test_estimate_image_tokens_matrix() -> None:
+    """图像 token 估算按 DPI 实测矩阵取值。"""
+    from paper_ethical_reviewer.llm.review import estimate_image_tokens
+
+    assert estimate_image_tokens(100) == 596
+    assert estimate_image_tokens(150) == 982
+    assert estimate_image_tokens(200) == 982
+
+
+@pytest.mark.parametrize("bad", [0, 11, -1, True])
+def test_max_images_per_request_validation(bad: Any) -> None:
+    """单请求图像数上限只允许 1~10（硬上限 10）。"""
+    with pytest.raises(ValueError):
+        ReviewEngine(
+            LlmClient(
+                _BASE_URL,
+                _API_KEY,
+                "test-model",
+                transport=httpx.MockTransport(
+                    lambda request: _response(_result_json())
+                ),
+            ),
+            max_images_per_request=bad,
+        )
+
+
+def test_single_request_with_images_contains_image_parts() -> None:
+    """图像数不超过上限且 fit 时走单次调用，请求含 image_url。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(_result_json())
+
+    engine = _make_engine(handler)
+    result, meta = engine.review(_PROMPT, [_paged_doc(2)])
+    assert result.verdict.risk_level == "low"
+    assert meta.mode == "single"
+    assert len(bodies) == 1
+    content = bodies[0]["messages"][1]["content"]
+    assert isinstance(content, list)
+    image_parts = [part for part in content if part.get("type") == "image_url"]
+    assert len(image_parts) == 2
+    assert meta.image_batches == (("main.pdf", (1, 2)),)
+    assert meta.image_count == 2
+
+
+@pytest.mark.parametrize(
+    ("pages", "expected_batches"),
+    [
+        (8, [8]),
+        (9, [8, 1]),
+        (10, [8, 2]),
+        (11, [8, 3]),
+    ],
+)
+def test_image_batching_boundaries(
+    pages: int,
+    expected_batches: list[int],
+) -> None:
+    """8/9/10/11 图按单请求上限 8 分批，merge 不带图像。"""
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(_result_json(risk="low", summary="合并"))
+        chunk_bodies.append(body)
+        return _response(_result_json(risk="low", summary="部分"))
+
+    engine = _make_engine(handler)
+    result, meta = engine.review(_PROMPT, [_paged_doc(pages)])
+    expected_summary = "部分" if pages == 8 else "合并"
+    assert result.verdict.summary == expected_summary
+    batch_sizes = []
+    seen_pages: list[int] = []
+    for body in chunk_bodies:
+        content = body["messages"][1]["content"]
+        assert isinstance(content, list)
+        image_count = sum(
+            1 for part in content if part.get("type") == "image_url"
+        )
+        assert 1 <= image_count <= 8
+        batch_sizes.append(image_count)
+    assert batch_sizes == expected_batches
+    for _, batch_pages in meta.image_batches:
+        assert len(batch_pages) <= 8
+        seen_pages.extend(batch_pages)
+    assert sorted(seen_pages) == list(range(1, pages + 1))
+    assert meta.image_count == pages
+    if pages == 8:
+        assert meta.mode == "single"
+        assert merge_bodies == []
+    else:
+        assert meta.mode == "map-reduce"
+        assert len(merge_bodies) == 1
+        assert isinstance(merge_bodies[0]["messages"][1]["content"], str)
+
+
+def test_image_tokens_affect_single_fit_decision() -> None:
+    """图像 token 计入单次调用预算，超窗时改走 map-reduce。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n" + "甲" * 800,
+        images=(_synthetic_page_image(1),),
+    )
+    base = (
+        estimate_tokens(SYSTEM_PROMPT)
+        + estimate_tokens(_PROMPT)
+        + estimate_tokens(doc.markdown)
+    )
+    context_window = base + _OUTPUT_RESERVE + 200
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        if _is_merge(_body(request)):
+            return _response(_result_json(risk="low", summary="合并"))
+        return _response(_result_json(risk="low", summary="部分"))
+
+    engine = _make_engine(
+        handler,
+        context_window=context_window,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [doc])
+    assert engine._fits_single(_PROMPT, [doc]) is False
+    assert meta.mode == "map-reduce"
+    assert meta.image_count == 1
+    del result

@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from paper_ethical_reviewer.config import AppConfig, ConfigError
+from paper_ethical_reviewer.config import (
+    AppConfig,
+    ConfigError,
+    effective_cache_root,
+)
 from paper_ethical_reviewer.credentials import CredentialError, get_secret
 from paper_ethical_reviewer.discover import (
     PaperSpec,
@@ -38,6 +42,12 @@ from paper_ethical_reviewer.llm import (
     ReviewEngine,
     ReviewResult,
     prompt_sha256,
+)
+from paper_ethical_reviewer.render import (
+    PageImage,
+    RenderCache,
+    RenderError,
+    render_pdf_pages,
 )
 from paper_ethical_reviewer.report import write_report
 
@@ -327,6 +337,53 @@ def _run_forensics(
     )
 
 
+def is_vision_rejection(error: Exception) -> bool:
+    """判断 LLM 错误是否属于可回退的端点拒图（400/413）。
+
+    本函数仅提供判断接口；自动回退纯文本重试由 TASK-040 接入。
+
+    Args:
+        error: LLM 调用抛出的异常。
+
+    Returns:
+        状态码为 400 或 413 时返回 True。
+    """
+    status = getattr(error, "status_code", None)
+    return status in (400, 413)
+
+
+def _load_page_images(
+    pdf_path: Path,
+    pdf_sha256: str,
+    *,
+    dpi: int,
+    render_cache: RenderCache,
+    no_cache: bool,
+) -> tuple[tuple[PageImage, ...], bool]:
+    """渲染或读取缓存的全部页面图像。
+
+    Args:
+        pdf_path: PDF 路径。
+        pdf_sha256: PDF 内容 sha256。
+        dpi: 渲染 DPI。
+        render_cache: 渲染缓存。
+        no_cache: 为 True 时跳过缓存读取。
+
+    Returns:
+        元组 ``(页面图像元组, 是否命中缓存)``。
+
+    Raises:
+        RenderError: PDF 无法打开或渲染失败。
+    """
+    if not no_cache:
+        cached = render_cache.get(pdf_sha256, dpi=dpi)
+        if cached is not None:
+            return cached, True
+    images = render_pdf_pages(pdf_path, dpi=dpi)
+    render_cache.put(pdf_sha256, images=images)
+    return images, False
+
+
 def review_paper(
     paper: PaperSpec,
     *,
@@ -341,8 +398,10 @@ def review_paper(
     emit: EventEmitter | None = None,
     cancel_event: threading.Event | None = None,
     forensics_cache: ForensicsCache | None = None,
+    render_cache: RenderCache | None = None,
+    vision_enabled: bool | None = None,
 ) -> PaperOutcome:
-    """审查单篇论文：抽取各文档、调用 LLM、可选取证、写出报告。
+    """审查单篇论文：抽取各文档、渲染页图、调用 LLM、可选取证、写出报告。
 
     Args:
         paper: 论文规格。
@@ -357,6 +416,8 @@ def review_paper(
         emit: 事件发射器或 None。
         cancel_event: 取消事件或 None。
         forensics_cache: 取证重放结果缓存；None 时取证不使用缓存。
+        render_cache: 渲染 PNG 缓存；None 时使用配置的缓存根目录。
+        vision_enabled: 视觉开关覆盖；None 时使用配置值。
 
     Returns:
         成功的 PaperOutcome。
@@ -368,6 +429,11 @@ def review_paper(
     """
     _check_cancel(cancel_event)
     mode = ocr_mode if ocr_mode is not None else cfg.ocr.mode
+    use_vision = (
+        vision_enabled if vision_enabled is not None else cfg.vision.enabled
+    )
+    if render_cache is None:
+        render_cache = RenderCache(effective_cache_root(cfg))
     order = cloud_order(cfg)
     _emit(
         emit,
@@ -377,6 +443,8 @@ def review_paper(
     )
     documents: list[PaperDocument] = []
     extraction_meta: list[dict[str, Any]] = []
+    vision_render_meta: list[dict[str, Any]] = []
+    vision_warnings: list[str] = []
     markdown_by_file: dict[str, str] = {}
     backend_by_file: dict[str, str] = {}
     for doc in paper.documents:
@@ -412,11 +480,46 @@ def review_paper(
             pages=result.pages,
             quality_ok=result.quality_ok,
         )
+        images: tuple[PageImage, ...] = ()
+        if use_vision:
+            try:
+                rendered, render_hit = _load_page_images(
+                    doc.path,
+                    doc.sha256,
+                    dpi=cfg.vision.dpi,
+                    render_cache=render_cache,
+                    no_cache=no_cache,
+                )
+            except (RenderError, OSError) as exc:
+                vision_warnings.append(
+                    f"页面渲染失败，已降级为纯文本：{filename}：{exc}"
+                )
+                vision_render_meta.append(
+                    {
+                        "file": filename,
+                        "cache_hit": False,
+                        "pages": result.pages,
+                        "images": 0,
+                        "error": str(exc),
+                    }
+                )
+            else:
+                images = rendered
+                vision_render_meta.append(
+                    {
+                        "file": filename,
+                        "cache_hit": render_hit,
+                        "pages": result.pages,
+                        "images": len(rendered),
+                        "dpi": cfg.vision.dpi,
+                    }
+                )
         documents.append(
             PaperDocument(
                 role=doc.role,
                 filename=filename,
                 markdown=result.markdown,
+                images=images,
             )
         )
         markdown_by_file[filename] = result.markdown
@@ -426,6 +529,8 @@ def review_paper(
     engine = ReviewEngine(
         llm_client,
         context_window=cfg.llm.context_window,
+        max_images_per_request=cfg.vision.max_images_per_request,
+        vision_dpi=cfg.vision.dpi,
     )
     started = time.perf_counter()
     review_result, meta = engine.review(prompt, documents)
@@ -451,6 +556,19 @@ def review_paper(
         "duration_s": round(duration_s, 3),
         "extraction": extraction_meta,
     }
+    if use_vision:
+        run_meta["vision"] = {
+            "enabled": True,
+            "dpi": cfg.vision.dpi,
+            "max_images_per_request": cfg.vision.max_images_per_request,
+            "images": meta.image_count,
+            "batches": [
+                {"document": name, "pages": list(pages)}
+                for name, pages in meta.image_batches
+            ],
+            "render": vision_render_meta,
+            "warnings": vision_warnings,
+        }
     if cfg.forensics.enabled:
         _run_forensics(
             paper,
@@ -508,6 +626,7 @@ def run_review(
     batch: bool = False,
     emit: EventEmitter | None = None,
     cancel_event: threading.Event | None = None,
+    vision_enabled: bool | None = None,
 ) -> RunSummary:
     """发现论文并串行审查，失败隔离，支持取消。
 
@@ -524,6 +643,7 @@ def run_review(
         batch: 是否启用二级文件夹批处理模式。
         emit: 事件发射器或 None。
         cancel_event: 取消事件或 None。
+        vision_enabled: 视觉开关覆盖；None 时使用配置值。
 
     Returns:
         含各篇结果的 RunSummary。
@@ -540,6 +660,7 @@ def run_review(
         cloud_extractors = build_cloud_extractors(cfg)
     cache = ExtractCache(cache_root)
     forensics_cache = ForensicsCache(cache_root)
+    render_cache = RenderCache(cache_root)
     _emit(
         emit,
         "run_started",
@@ -566,6 +687,8 @@ def run_review(
                     emit=emit,
                     cancel_event=cancel_event,
                     forensics_cache=forensics_cache,
+                    render_cache=render_cache,
+                    vision_enabled=vision_enabled,
                 )
             except RunCancelled:
                 raise

@@ -22,6 +22,9 @@ ENV_OCR_PADDLEOCR_API_KEY = "PAPER_REVIEW_OCR_PADDLEOCR_API_KEY"
 ENV_OCR_PADDLEOCR_URL = "PAPER_REVIEW_OCR_PADDLEOCR_URL"
 ENV_OCR_PADDLEOCR_MODEL = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL"
 
+ENV_VISION_ENABLED = "PAPER_REVIEW_VISION_ENABLED"
+ENV_VISION_DPI = "PAPER_REVIEW_VISION_DPI"
+
 ENV_FORENSICS_ENABLED = "PAPER_REVIEW_FORENSICS_ENABLED"
 ENV_FORENSICS_VISION_BASE_URL = "PAPER_REVIEW_FORENSICS_VISION_BASE_URL"
 ENV_FORENSICS_VISION_MODEL = "PAPER_REVIEW_FORENSICS_VISION_MODEL"
@@ -35,6 +38,7 @@ _OCR_MODES = frozenset({"auto", "always", "local"})
 _CLOUD_PROVIDERS = frozenset({"mineru", "paddleocr"})
 _FALLBACK_PROVIDERS = frozenset({"mineru", "paddleocr"})
 _FALLBACK_DISABLED = "none"
+_VISION_DPIS = frozenset({100, 150, 200})
 _BOOL_TRUE = frozenset({"true", "1"})
 _BOOL_FALSE = frozenset({"false", "0"})
 
@@ -119,6 +123,7 @@ def apply_env_overrides(
         data["llm"]["context_window"] = context_window
     _apply_ocr_overrides(data["ocr"], source)
     _apply_forensics_overrides(data["forensics"], source)
+    _apply_vision_overrides(data["vision"], source)
     return AppConfig.model_validate(data)
 
 
@@ -165,6 +170,24 @@ def _apply_forensics_overrides(
     model = _non_empty(env, ENV_FORENSICS_VISION_MODEL)
     if model is not None:
         vision["model"] = model
+
+
+def _apply_vision_overrides(
+    vision: dict[str, Any],
+    env: Mapping[str, str],
+) -> None:
+    """将主审查视觉会话环境变量写入配置字典（就地修改）。
+
+    Args:
+        vision: ``AppConfig.vision`` 对应的配置字典。
+        env: 环境变量映射。
+    """
+    enabled = _bool(env, ENV_VISION_ENABLED)
+    if enabled is not None:
+        vision["enabled"] = enabled
+    dpi = _positive_int(env, ENV_VISION_DPI)
+    if dpi in _VISION_DPIS:
+        vision["dpi"] = dpi
 
 
 def llm_api_key_from_env(env: Mapping[str, str] | None = None) -> str | None:

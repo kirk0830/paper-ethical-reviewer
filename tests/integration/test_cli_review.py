@@ -42,6 +42,8 @@ _REVIEW_OPTIONS = (
     "--ocr",
     "--forensics",
     "--no-forensics",
+    "--vision",
+    "--no-vision",
     "--no-cache",
     "--batch",
     "--config",
@@ -99,6 +101,8 @@ def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
         ENV_FORENSICS_ENABLED,
         ENV_FORENSICS_VISION_BASE_URL,
         ENV_FORENSICS_VISION_MODEL,
+        "PAPER_REVIEW_VISION_ENABLED",
+        "PAPER_REVIEW_VISION_DPI",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -915,3 +919,51 @@ def test_review_forensics_env_overrides_and_cli_priority(
         other, monkeypatch, ["--no-forensics"], cfg_enabled=False
     )
     assert disabled.forensics.enabled is False
+
+
+def test_review_vision_flags_and_env_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--vision/--no-vision 覆盖配置，环境变量优先级低于 CLI。"""
+    from paper_ethical_reviewer.env_overrides import (
+        ENV_VISION_DPI,
+        ENV_VISION_ENABLED,
+    )
+
+    _, cfg_default = _capture_review_cfg(
+        tmp_path, monkeypatch, [], cfg_enabled=False
+    )
+    assert cfg_default.vision.enabled is True
+    assert cfg_default.vision.dpi == 150
+
+    other = tmp_path / "other"
+    other.mkdir()
+    _, disabled = _capture_review_cfg(
+        other, monkeypatch, ["--no-vision"], cfg_enabled=False
+    )
+    assert disabled.vision.enabled is False
+
+    third = tmp_path / "third"
+    third.mkdir()
+    _, enabled = _capture_review_cfg(
+        third, monkeypatch, ["--vision"], cfg_enabled=False
+    )
+    assert enabled.vision.enabled is True
+
+    monkeypatch.setenv(ENV_VISION_ENABLED, "false")
+    monkeypatch.setenv(ENV_VISION_DPI, "100")
+    fourth = tmp_path / "fourth"
+    fourth.mkdir()
+    _, from_env = _capture_review_cfg(
+        fourth, monkeypatch, [], cfg_enabled=False
+    )
+    assert from_env.vision.enabled is False
+    assert from_env.vision.dpi == 100
+
+    fifth = tmp_path / "fifth"
+    fifth.mkdir()
+    _, cli_wins = _capture_review_cfg(
+        fifth, monkeypatch, ["--vision"], cfg_enabled=False
+    )
+    assert cli_wins.vision.enabled is True
+    assert cli_wins.vision.dpi == 100

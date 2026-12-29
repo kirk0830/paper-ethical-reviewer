@@ -91,6 +91,9 @@ def _cfg(
     ocr_mode: str = "auto",
     cloud_provider: str = "mineru",
     fallback: str = "paddleocr",
+    vision_enabled: bool = False,
+    vision_dpi: int = 150,
+    max_images: int = 8,
 ) -> AppConfig:
     """构造测试用配置。
 
@@ -98,6 +101,9 @@ def _cfg(
         ocr_mode: OCR 模式。
         cloud_provider: 云端主后端。
         fallback: 云端降级后端。
+        vision_enabled: 多模态视觉开关。
+        vision_dpi: 页面渲染 DPI。
+        max_images: 单请求图像数上限。
 
     Returns:
         应用配置实例。
@@ -112,6 +118,11 @@ def _cfg(
             "mode": ocr_mode,
             "cloud_provider": cloud_provider,
             "fallback_provider": fallback,
+        },
+        vision={
+            "enabled": vision_enabled,
+            "dpi": vision_dpi,
+            "max_images_per_request": max_images,
         },
     )
 
@@ -846,3 +857,224 @@ def test_directory_data_documents_not_extracted(tmp_path: Path) -> None:
     ]
     assert len(data["run"]["extraction"]) == 1
     assert data["run"]["extraction"][0]["file"] == "paper.pdf"
+
+
+def _multi_page_text_pdf(pages: int) -> bytes:
+    """生成指定页数、每页有足够文本的合成 PDF。
+
+    Args:
+        pages: 页数。
+
+    Returns:
+        PDF 字节。
+    """
+    specs = []
+    for n in range(1, pages + 1):
+        specs.append(
+            _factory.PageSpec(
+                ops=(
+                    _factory.TextOp(
+                        72, 720, f"Page {n} first line enough text."
+                    ),
+                    _factory.TextOp(72, 704, f"Page {n} second line here."),
+                )
+            )
+        )
+    return _factory.build_pdf(specs)
+
+
+def test_vision_disabled_keeps_text_only_request_and_run_meta(
+    tmp_path: Path,
+) -> None:
+    """Vision 关闭时请求仍为纯文本字符串，run_meta 无 vision 字段。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    out_root = tmp_path / "reports"
+    cache_root = tmp_path / "cache"
+    client, requests = _make_client()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=False),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(requests) == 1
+    body = json.loads(requests[0].content.decode("utf-8"))
+    assert isinstance(body["messages"][1]["content"], str)
+    assert "image_url" not in requests[0].content.decode("utf-8")
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert "vision" not in data["run"]
+    assert not (cache_root / "render").exists()
+
+
+def test_vision_enabled_sends_image_parts_and_records_run_meta(
+    tmp_path: Path,
+) -> None:
+    """Vision 开启时请求含 image_url（base64 PNG），run_meta 记录视觉参数。"""
+    pdf_path = tmp_path / "paper.pdf"
+    sha256 = _write_pdf(pdf_path, _factory.single_column_pdf())
+    out_root = tmp_path / "reports"
+    cache_root = tmp_path / "cache"
+    client, requests = _make_client()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(requests) == 1
+    body = json.loads(requests[0].content.decode("utf-8"))
+    content = body["messages"][1]["content"]
+    assert isinstance(content, list)
+    image_parts = [part for part in content if part.get("type") == "image_url"]
+    assert len(image_parts) == 1
+    url = image_parts[0]["image_url"]["url"]
+    assert url.startswith("data:image/png;base64,")
+    import base64
+
+    png = base64.b64decode(url.split(",", 1)[1])
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height = __import__("struct").unpack(">II", png[16:24])
+    assert (width, height) == (1275, 1651)
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    vision = data["run"]["vision"]
+    assert vision["enabled"] is True
+    assert vision["dpi"] == 150
+    assert vision["max_images_per_request"] == 8
+    assert vision["images"] == 1
+    assert vision["batches"] == [{"document": "paper.pdf", "pages": [1]}]
+    assert vision["render"][0]["file"] == "paper.pdf"
+    assert vision["render"][0]["cache_hit"] is False
+    assert vision["render"][0]["images"] == 1
+    assert vision["warnings"] == []
+    assert (cache_root / "render" / sha256).is_dir()
+
+    second = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "reports2",
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    report2 = second.outcomes[0].report_dir
+    assert report2 is not None
+    data2 = json.loads((report2 / "report.json").read_text(encoding="utf-8"))
+    assert data2["run"]["vision"]["render"][0]["cache_hit"] is True
+
+
+def test_vision_render_cache_isolated_by_dpi(tmp_path: Path) -> None:
+    """同一 PDF 切换 DPI 后不命中旧渲染缓存。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    cache_root = tmp_path / "cache"
+    client, _requests = _make_client()
+    first = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out150",
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    report150 = first.outcomes[0].report_dir
+    assert report150 is not None
+    data150 = json.loads(
+        (report150 / "report.json").read_text(encoding="utf-8")
+    )
+    assert data150["run"]["vision"]["render"][0]["cache_hit"] is False
+    second = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=100),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out100",
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    report100 = second.outcomes[0].report_dir
+    assert report100 is not None
+    data100 = json.loads(
+        (report100 / "report.json").read_text(encoding="utf-8")
+    )
+    assert data100["run"]["vision"]["render"][0]["cache_hit"] is False
+    assert data100["run"]["vision"]["dpi"] == 100
+    render_root = cache_root / "render"
+    assert len(list(render_root.iterdir())) == 1
+    assert len(list(next(render_root.iterdir()).iterdir())) == 2
+
+
+def test_vision_enabled_batches_over_max_images_with_map_reduce(
+    tmp_path: Path,
+) -> None:
+    """9 页文档按 ≤8 图分批：2 次审查请求 + 1 次无图合并。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_text_pdf(9))
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    from paper_ethical_reviewer.llm.review import MERGE_SYSTEM_PROMPT
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["messages"][0]["content"] == MERGE_SYSTEM_PROMPT:
+            merge_bodies.append(body)
+            return _chat_response(_REVIEW_CONTENT)
+        chunk_bodies.append(body)
+        return _chat_response(
+            json.dumps(
+                {
+                    "verdict": {"risk_level": "low", "summary": "部分"},
+                    "issues": [],
+                    "limitations": [],
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150, max_images=8),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(chunk_bodies) == 2
+    assert len(merge_bodies) == 1
+    sizes: list[int] = []
+    for body in chunk_bodies:
+        content = body["messages"][1]["content"]
+        assert isinstance(content, list)
+        sizes.append(
+            sum(1 for part in content if part.get("type") == "image_url")
+        )
+    assert sizes == [8, 1]
+    assert isinstance(merge_bodies[0]["messages"][1]["content"], str)
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    run = data["run"]
+    assert run["mode"] == "map-reduce"
+    assert run["vision"]["images"] == 9
+    assert run["vision"]["batches"] == [
+        {"document": "paper.pdf", "pages": list(range(1, 9))},
+        {"document": "paper.pdf", "pages": [9]},
+    ]

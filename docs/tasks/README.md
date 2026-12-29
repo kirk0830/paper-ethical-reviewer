@@ -63,6 +63,6 @@
 | [TASK-036](TASK-036-build-script-robustness.md) | 构建脚本加固：UTF-8 BOM（PS 5.1 兼容）+ npm ci 占用防护（035 bug 2/3） | TASK-035 | Accepted |
 | [TASK-037](TASK-037-frontend-gating-credential-fallback.md) | 前端门控放宽：url/key 可空走凭据回退 + 状态灯黄灯回退提示（035 bug 1，ADR-0012 修订） | TASK-026、035 | Accepted |
 | [TASK-038](TASK-038-multimodal-vision-probe.md) | 多模态主审查立项探测：端点视觉实证 + 渲染 DPI/token 成本实测（用户裁定立项） | 无 | Accepted |
-| [TASK-039](TASK-039-multimodal-render-client-plumbing.md) | 多模态基础：全页渲染 + client 图像支持 + 分批 + 缓存 + 配置/CLI/env（ADR-0015） | TASK-038 | In Progress |
-| [TASK-040](TASK-040-multimodal-prompt-fallback-smoke.md) | 多模态提示词重写 + 自动回退 + 真实冒烟（ADR-0015） | TASK-039 | Pending |
+| [TASK-039](TASK-039-multimodal-render-client-plumbing.md) | 多模态基础：全页渲染 + client 图像支持 + 分批 + 缓存 + 配置/CLI/env（ADR-0015） | TASK-038 | Accepted |
+| [TASK-040](TASK-040-multimodal-prompt-fallback-smoke.md) | 多模态提示词重写 + 自动回退 + json_object 验证 + 真实冒烟（ADR-0015） | TASK-039 | In Progress |
 | [TASK-041](TASK-041-desktop-vision-settings.md) | 桌面壳视觉审查设置 UI 与注入（ADR-0015） | TASK-040 | Pending |
