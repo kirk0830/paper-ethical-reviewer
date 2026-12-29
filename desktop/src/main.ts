@@ -306,7 +306,7 @@ function deriveStatus(state: GlobalStatusState): GlobalStatus {
   const missingUrl = state.baseUrl.trim().length === 0;
   const missingKey = state.apiKey.length === 0;
   const missingModels = state.modelCount === 0;
-  if (missingUrl || missingKey || missingModels) {
+  if (missingModels) {
     const fill: string[] = [];
     if (missingUrl) {
       fill.push('Base URL');
@@ -314,14 +314,8 @@ function deriveStatus(state: GlobalStatusState): GlobalStatus {
     if (missingKey) {
       fill.push('API Key');
     }
-    let text = '';
-    if (fill.length > 0) {
-      text = `请填写 ${fill.join('、')}`;
-    }
-    if (missingModels) {
-      text = text.length > 0 ? `${text}并添加模型` : '请添加模型';
-    }
-    return { tone: 'red', text: `未配置供应商：${text}` };
+    const suffix = fill.length > 0 ? `（并填写 ${fill.join('、')}）` : '';
+    return { tone: 'red', text: `未配置供应商：请添加模型${suffix}` };
   }
   if (state.running) {
     return { tone: 'yellow', text: '运行中' };
@@ -334,6 +328,19 @@ function deriveStatus(state: GlobalStatusState): GlobalStatus {
   }
   if (state.lastRunSucceeded) {
     return { tone: 'green', text: '已完成' };
+  }
+  if (missingUrl || missingKey) {
+    const missing: string[] = [];
+    if (missingUrl) {
+      missing.push('Base URL');
+    }
+    if (missingKey) {
+      missing.push('API Key');
+    }
+    return {
+      tone: 'yellow',
+      text: `${missing.join('/')} 未填：将回退系统凭据/环境变量`,
+    };
   }
   return { tone: 'green', text: '就绪，点击即可开始' };
 }
@@ -650,15 +657,12 @@ function updateActionButtons(): void {
   const hasPath = path.length > 0;
   const isPdf = hasPath && path.toLowerCase().endsWith('.pdf');
   const configured =
-    currentSettings !== null &&
-    currentSettings.base_url.trim() !== '' &&
-    currentSettings.api_key.trim() !== '' &&
-    currentSettings.models.length > 0;
+    currentSettings !== null && currentSettings.models.length > 0;
   reviewBtn.disabled = running || !hasPath || !configured;
   extractBtn.disabled = running || !isPdf;
   cancelBtn.disabled = !running;
   reviewBtn.title =
-    reviewBtn.disabled && !running ? '需先选择路径并配置模型' : '';
+    reviewBtn.disabled && !running ? '需先选择路径并添加模型' : '';
   extractBtn.title =
     extractBtn.disabled && !running ? '仅解析文本需要单个 PDF 文件' : '';
 }

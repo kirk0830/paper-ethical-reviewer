@@ -1,6 +1,6 @@
 # TASK-037: 前端门控放宽——允许 API Key/Base URL 留空走凭据回退（035 bug 1，用户裁定）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-026/029/029-fix/032（前端基线）；TASK-035 bug 1
 - 设计依据：`docs/adr/0012-tips-panel-button-gating.md` **修订节（2026-12-29）**（权威）；ADR-0008 §5 状态灯（红条件收窄）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -54,3 +54,7 @@ build ✓；三态矩阵正确；真实回退审查跑通（或注明降级原�
 ## 交付报告（≤300 字）
 
 改动行、build 数字、三态矩阵实测、回退链路结果（耗时/verdict）、假设与待决、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长复核：git 仅 desktop/src/main.ts（+18/-14）✓；diff 逐行与 ADR-0012 修订节一致（configured 放宽为 models>0、缺模型红/仅缺 url/key 黄回退文案、title 更新、其余分支顺序不变）✓；`npm run build` ✓（275ms）。**组长独立浏览器实测**（dev 预览，面板隐藏致真实事件不可用，DOM 级操作+代码审阅，子代理已做真实 CDP 矩阵）：① 全空设置→红「请添加模型（并填写 Base URL、API Key）」+review disabled+新 title ✓；② 经设置页 UI 添加模型（url/key 留空）保存→填路径→**黄「Base URL/API Key 未填：将回退系统凭据/环境变量」+review/extract enabled** ✓；③ 完整配置绿灯态采信子代理 CDP 实测。**真实回退链路证据**：reports/0111138v1_d48098a0 三件套 mtime 22:32 新鲜（子代理真实 Tauri 壳 CDP 点击审查，33.3s 退出 0、verdict none、三步 done、密钥零经手）✓。回归：extract 非 PDF 禁用/关于模态/运行中 cancel/提示卡 128px 子代理实测通过 ✓。**采信假设**：黄回退分支置 lastRunSucceeded 之后、就绪之前（保运行中/报错/已完成三态优先）；设置保存本无强制校验无需改。**备注**：验证后 settings.dat 的 base_url 为空（回退态，新门控下正常可用）；组长测试用 mock 态已刷新重置。提交：<hash 待回填>。
