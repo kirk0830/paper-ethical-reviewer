@@ -26,6 +26,7 @@ from paper_ethical_reviewer.credentials import (
     set_secret,
 )
 from paper_ethical_reviewer.discover import DiscoverError
+from paper_ethical_reviewer.env_overrides import apply_env_overrides
 from paper_ethical_reviewer.events import create_emitter
 from paper_ethical_reviewer.extract import (
     ExtractionError,
@@ -285,6 +286,7 @@ def review(
         cfg = load_config(config)
     except ConfigError as exc:
         _exit_with_error(str(exc))
+    cfg = apply_env_overrides(cfg)
     if base_url is not None:
         cfg.llm.base_url = base_url
     if model is not None:
@@ -419,7 +421,7 @@ def extract(
 def config_test(config: ConfigOption = None) -> None:
     """发送一次最小 LLM 请求验证连通与鉴权。"""
     try:
-        cfg = load_config(config)
+        cfg = apply_env_overrides(load_config(config))
         client = build_llm_client(cfg)
     except ConfigError as exc:
         _exit_with_error(str(exc))

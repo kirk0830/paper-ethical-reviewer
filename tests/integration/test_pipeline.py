@@ -693,6 +693,63 @@ def test_build_llm_client_env_fallback_and_priority(
         build_llm_client(cfg, api_key_override="sk-z")
 
 
+def test_build_llm_client_api_key_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证 API key 优先级：命令行覆盖 > 会话环境变量 > get_secret。"""
+    captured: list[str] = []
+
+    def fake_client(
+        base_url: str,
+        api_key: str,
+        model: str,
+        **kwargs: Any,
+    ) -> object:
+        del base_url, model, kwargs
+        captured.append(api_key)
+        return object()
+
+    monkeypatch.setattr(pipeline, "LlmClient", fake_client)
+    cfg = _cfg()
+    secret_calls: list[str] = []
+
+    def fake_secret(name: str) -> str | None:
+        secret_calls.append(name)
+        return "sk-secret"
+
+    monkeypatch.setattr(pipeline, "get_secret", fake_secret)
+    monkeypatch.setenv("PAPER_REVIEW_LLM_API_KEY", "sk-env")
+
+    build_llm_client(cfg, api_key_override="sk-cli")
+    assert captured[-1] == "sk-cli"
+    assert secret_calls == []
+
+    with pytest.raises(ConfigError):
+        build_llm_client(cfg, api_key_override="   ")
+    assert secret_calls == []
+
+    build_llm_client(cfg)
+    assert captured[-1] == "sk-env"
+    assert secret_calls == []
+
+    monkeypatch.setenv("PAPER_REVIEW_LLM_API_KEY", "   ")
+    build_llm_client(cfg)
+    assert captured[-1] == "sk-secret"
+    assert secret_calls == ["llm.api_key"]
+
+    monkeypatch.delenv("PAPER_REVIEW_LLM_API_KEY")
+    build_llm_client(cfg)
+    assert captured[-1] == "sk-secret"
+    assert len(secret_calls) == 2
+
+    monkeypatch.setattr(pipeline, "get_secret", lambda name: None)
+    with pytest.raises(ConfigError) as exc_info:
+        build_llm_client(cfg)
+    message = str(exc_info.value)
+    assert "config set-key llm.api_key" in message
+    assert "PAPER_REVIEW_LLM_API_KEY" in message
+
+
 def test_build_cloud_extractors_env_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

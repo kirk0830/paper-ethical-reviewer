@@ -16,6 +16,7 @@ from paper_ethical_reviewer.discover import (
     PaperSpec,
     discover_papers,
 )
+from paper_ethical_reviewer.env_overrides import llm_api_key_from_env
 from paper_ethical_reviewer.events import EventEmitter
 from paper_ethical_reviewer.extract.base import Extractor
 from paper_ethical_reviewer.extract.cache import ExtractCache
@@ -135,7 +136,8 @@ def build_llm_client(
 
     Args:
         cfg: 应用配置。
-        api_key_override: 命令行传入的密钥覆盖值；None 时读取凭据。
+        api_key_override: 命令行传入的密钥覆盖值；None 时依次读取
+            ``PAPER_REVIEW_LLM_API_KEY`` 与凭据管理器。
 
     Returns:
         构造好的 LlmClient。
@@ -157,14 +159,20 @@ def build_llm_client(
     if api_key_override is not None:
         api_key = api_key_override.strip()
     else:
-        try:
-            secret = get_secret("llm.api_key")
-        except CredentialError as exc:
-            raise ConfigError(str(exc)) from exc
-        api_key = (secret or "").strip()
+        env_key = llm_api_key_from_env()
+        if env_key is not None:
+            api_key = env_key
+        else:
+            try:
+                secret = get_secret("llm.api_key")
+            except CredentialError as exc:
+                raise ConfigError(str(exc)) from exc
+            api_key = (secret or "").strip()
     if not api_key:
         raise ConfigError(
-            "未配置 LLM 密钥，请用 config set-key llm.api_key 设置。"
+            "未配置 LLM 密钥，请用 config set-key llm.api_key 设置，"
+            "或设置环境变量 PAPER_REVIEW_LLM_API_KEY"
+            "（或 OPENAI_API_KEY、PARATERA_QIAO_API）。"
         )
     return LlmClient(
         base_url,

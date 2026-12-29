@@ -1,6 +1,6 @@
 # TASK-011: CLI 会话环境变量覆盖（供桌面壳注入 LLM 配置）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-007（环境变量接入）
 - 设计依据：`docs/adr/0006-tauri-desktop-shell.md` 决策 4；`docs/design.md` §7；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -75,4 +75,4 @@ def llm_api_key_from_env(env: Mapping[str, str] | None = None) -> str | None:
 
 ## 验收记录
 
-（待填）
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（45 files）、`pytest -q` 368 passed；审阅 `env_overrides.py`、`cli.py`（`review` 在命令行覆盖前先 `apply_env_overrides`，`config test` 同样生效）、`pipeline.py`（api key 顺序：`api_key_override` → `PAPER_REVIEW_LLM_API_KEY` → `get_secret`），与 ADR-0006 决策 4 一致。接受的假设：空白 `--api-key` 视为显式给出并走报错，不回退环境变量。

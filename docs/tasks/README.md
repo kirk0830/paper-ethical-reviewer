@@ -34,5 +34,5 @@
 | [TASK-008](TASK-008-real-e2e-smoke.md) | 真实链路冒烟（PaddleOCR 云识别 + DeepSeek 审查） | TASK-007 | Accepted |
 | [TASK-009](TASK-009-schema-strict-extra-forbid.md) | 加固 schema 解析（extra=forbid、必填 issues/limitations），修复静默丢字段 | TASK-007 | Accepted |
 | [TASK-010](TASK-010-toolchain-install.md) | 安装桌面壳工具链（Node / Rust / VS Build Tools）到 `.toolchains/`（E 盘） | 无 | In Progress |
-| [TASK-011](TASK-011-cli-env-overrides.md) | CLI 会话环境变量覆盖 `PAPER_REVIEW_LLM_*`（桌面壳注入用） | TASK-007 | In Progress |
+| [TASK-011](TASK-011-cli-env-overrides.md) | CLI 会话环境变量覆盖 `PAPER_REVIEW_LLM_*`（桌面壳注入用） | TASK-007 | Accepted |
 | [TASK-012](TASK-012-tauri-desktop-app.md) | Tauri 2 桌面壳实现（界面、加密设置、CLI 拉起与事件流） | TASK-010、011 | Pending |

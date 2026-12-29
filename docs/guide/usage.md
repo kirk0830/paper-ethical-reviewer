@@ -92,7 +92,33 @@ pixi run paper-review config set-key ocr.paddleocr.api_key
 
 `config show` 只显示各密钥"已配置/未配置"，不显示密钥值。也可直接设置上述环境变量作为兜底（凭据管理器优先）。
 
-### 2.3 连通性测试
+### 2.3 会话环境变量覆盖（桌面壳注入）
+
+桌面壳拉起 CLI 子进程时，会通过环境变量注入本次会话的 LLM 配置（不落盘）。`review` 与 `config test` 均会读取以下环境变量：
+
+| 环境变量 | 覆盖的配置项 | 说明 |
+|---|---|---|
+| `PAPER_REVIEW_LLM_BASE_URL` | `llm.base_url` | 空串或纯空白不生效 |
+| `PAPER_REVIEW_LLM_API_KEY` | LLM 密钥 | 优先于凭据管理器与服务商环境变量；不写入文件/日志 |
+| `PAPER_REVIEW_LLM_MODEL` | `llm.model` | 空串或纯空白不生效 |
+| `PAPER_REVIEW_LLM_REASONING_EFFORT` | `llm.reasoning_effort` | 空串或纯空白不生效 |
+
+完整优先级（高 → 低）：
+
+1. **命令行参数**：`review` 的 `--base-url` / `--model` / `--reasoning-effort` / `--api-key`（仅 `review` 有；`config test` 不接受这些参数）；
+2. **`PAPER_REVIEW_LLM_*` 会话环境变量**：上表四个变量；
+3. **config.toml / 系统凭据管理器 / 服务商环境变量**：配置文件取值、凭据管理器中的 `llm.api_key`、以及兜底环境变量（`PARATERA_MAAS_URL`、`OPENAI_API_KEY`、`PARATERA_QIAO_API` 等）。
+
+```bash
+# 示例：仅本次运行经环境变量注入 LLM 配置
+PAPER_REVIEW_LLM_BASE_URL=https://api.example.com/v1 \
+PAPER_REVIEW_LLM_API_KEY=sk-xxx \
+PAPER_REVIEW_LLM_MODEL=my-model \
+PAPER_REVIEW_LLM_REASONING_EFFORT=high \
+pixi run paper-review review paper.pdf
+```
+
+### 2.4 连通性测试
 
 ```bash
 pixi run paper-review config test
@@ -139,7 +165,7 @@ paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
   - `always`：直接走云端 OCR（MinerU 主 / PaddleOCR 备）；
   - `local`：只用本地文本层，不走云端。
 - `--no-cache`：忽略抽取缓存强制重抽（重抽结果仍写回缓存）。
-- `--base-url` / `--model` / `--reasoning-effort` / `--api-key`：仅覆盖本次运行的内存配置，不落盘；`--api-key` 不会写入任何文件或日志。
+- `--base-url` / `--model` / `--reasoning-effort` / `--api-key`：仅覆盖本次运行的内存配置，不落盘；`--api-key` 不会写入任何文件或日志。优先级：命令行参数 > `PAPER_REVIEW_LLM_*` 会话环境变量（见 2.3）> config.toml / 凭据管理器 / 服务商环境变量。
 - `--config F`：使用指定配置文件。
 - `--events -|FILE`：事件流输出方式，见第 5 节。
 

@@ -14,7 +14,13 @@ import keyring
 import pytest
 from typer.testing import CliRunner
 
-from paper_ethical_reviewer import cli
+from paper_ethical_reviewer import cli, pipeline
+from paper_ethical_reviewer.env_overrides import (
+    ENV_LLM_API_KEY,
+    ENV_LLM_BASE_URL,
+    ENV_LLM_MODEL,
+    ENV_LLM_REASONING_EFFORT,
+)
 from paper_ethical_reviewer.llm import LlmError
 from paper_ethical_reviewer.pipeline import (
     PaperOutcome,
@@ -81,6 +87,10 @@ def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
         "PADDLE_OCR_API",
         "PADDLE_OCR_URL",
         "PADDLE_OCR_MODEL",
+        ENV_LLM_BASE_URL,
+        ENV_LLM_API_KEY,
+        ENV_LLM_MODEL,
+        ENV_LLM_REASONING_EFFORT,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -463,6 +473,182 @@ def test_review_invalid_ocr_exit_2(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 2
+
+
+def test_review_env_overrides_forwarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PAPER_REVIEW_LLM_* 环境变量生效并传入有效配置。"""
+    cfg_path = _write_cfg(tmp_path)
+    pdf = _dummy_pdf(tmp_path)
+    captured: dict[str, Any] = {}
+
+    def fake_build_llm_client(
+        cfg: Any, *, api_key_override: str | None = None
+    ) -> str:
+        captured["cfg_seen_by_client"] = cfg
+        captured["api_key_override"] = api_key_override
+        return "FAKE-CLIENT"
+
+    def fake_run_review(paths: Any, **kwargs: Any) -> RunSummary:
+        captured["kwargs"] = kwargs
+        return RunSummary(
+            (
+                PaperOutcome(
+                    paper_id="pid_env",
+                    status="ok",
+                    report_dir=tmp_path / "reports" / "pid_env",
+                    error=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(cli, "build_llm_client", fake_build_llm_client)
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+    monkeypatch.setenv(ENV_LLM_BASE_URL, "https://env.example/v1")
+    monkeypatch.setenv(ENV_LLM_API_KEY, "sk-env-secret")
+    monkeypatch.setenv(ENV_LLM_MODEL, "env-model")
+    monkeypatch.setenv(ENV_LLM_REASONING_EFFORT, "high")
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(pdf),
+            "--config",
+            str(cfg_path),
+            "--prompt",
+            "标准",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "sk-env-secret" not in result.output
+    assert captured["api_key_override"] is None
+    for cfg in (
+        captured["cfg_seen_by_client"],
+        captured["kwargs"]["cfg"],
+    ):
+        assert cfg.llm.base_url == "https://env.example/v1"
+        assert cfg.llm.model == "env-model"
+        assert cfg.llm.reasoning_effort == "high"
+    assert captured["kwargs"]["llm_client"] == "FAKE-CLIENT"
+
+
+def test_review_cli_flags_override_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """命令行参数优先于 PAPER_REVIEW_LLM_* 环境变量。"""
+    cfg_path = _write_cfg(tmp_path)
+    pdf = _dummy_pdf(tmp_path)
+    captured: dict[str, Any] = {}
+
+    def fake_build_llm_client(
+        cfg: Any, *, api_key_override: str | None = None
+    ) -> str:
+        captured["cfg_seen_by_client"] = cfg
+        captured["api_key_override"] = api_key_override
+        return "FAKE-CLIENT"
+
+    def fake_run_review(paths: Any, **kwargs: Any) -> RunSummary:
+        captured["kwargs"] = kwargs
+        return RunSummary(
+            (
+                PaperOutcome(
+                    paper_id="pid_flag",
+                    status="ok",
+                    report_dir=tmp_path / "reports" / "pid_flag",
+                    error=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(cli, "build_llm_client", fake_build_llm_client)
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+    monkeypatch.setenv(ENV_LLM_BASE_URL, "https://env.example/v1")
+    monkeypatch.setenv(ENV_LLM_API_KEY, "sk-env-secret")
+    monkeypatch.setenv(ENV_LLM_MODEL, "env-model")
+    monkeypatch.setenv(ENV_LLM_REASONING_EFFORT, "high")
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(pdf),
+            "--config",
+            str(cfg_path),
+            "--prompt",
+            "标准",
+            "--base-url",
+            "https://cli.example/v1",
+            "--api-key",
+            "sk-cli-secret",
+            "--model",
+            "cli-model",
+            "--reasoning-effort",
+            "low",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "sk-cli-secret" not in result.output
+    assert "sk-env-secret" not in result.output
+    assert captured["api_key_override"] == "sk-cli-secret"
+    for cfg in (
+        captured["cfg_seen_by_client"],
+        captured["kwargs"]["cfg"],
+    ):
+        assert cfg.llm.base_url == "https://cli.example/v1"
+        assert cfg.llm.model == "cli-model"
+        assert cfg.llm.reasoning_effort == "low"
+
+
+def test_config_test_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验证 config test 应用环境变量覆盖并成功构造/调用 LlmClient。"""
+    cfg_path = _write_cfg(tmp_path)
+    captured: dict[str, Any] = {}
+
+    class _FakeLlmClient:
+        """记录构造参数的假 LlmClient。"""
+
+        def __init__(
+            self,
+            base_url: str,
+            api_key: str,
+            model: str,
+            **kwargs: Any,
+        ) -> None:
+            captured["init"] = (base_url, api_key, model, kwargs)
+
+        def chat(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            response_format_json: bool = True,
+        ) -> SimpleNamespace:
+            """返回固定 usage。"""
+            del messages, response_format_json
+            return SimpleNamespace(
+                usage=SimpleNamespace(
+                    prompt_tokens=2,
+                    completion_tokens=1,
+                )
+            )
+
+    monkeypatch.setattr(pipeline, "LlmClient", _FakeLlmClient)
+    monkeypatch.setenv(ENV_LLM_BASE_URL, "https://env.example/v1")
+    monkeypatch.setenv(ENV_LLM_API_KEY, "sk-env-secret")
+    monkeypatch.setenv(ENV_LLM_MODEL, "env-model")
+    monkeypatch.setenv(ENV_LLM_REASONING_EFFORT, "high")
+    result = runner.invoke(
+        cli.app,
+        ["config", "test", "--config", str(cfg_path)],
+    )
+    assert result.exit_code == 0
+    assert captured["init"][0] == "https://env.example/v1"
+    assert captured["init"][1] == "sk-env-secret"
+    assert captured["init"][2] == "env-model"
+    assert captured["init"][3]["reasoning_effort"] == "high"
+    assert "env-model" in result.stdout
+    assert "sk-env-secret" not in result.output
 
 
 def test_config_test_missing_key_exit_2(
