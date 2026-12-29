@@ -48,3 +48,10 @@
 - 仅前端：index.html（新增提示卡、移动 status-line、工作进度带移除 status-line）、main.ts（updateActionButtons 门控、setStatusLine 占位切换、setRunning 重构、事件 wiring）、style.css（提示卡/占位样式）。
 - 不改 Rust/Python/状态灯判定/步骤状态机。
 - 视觉验收沿用 ADR-0007 令牌与 dev 预览桥；纳入 TASK-026 验收。
+
+## 修订（2026-12-29，TASK-037，用户裁定「放宽门控允许回退」）
+
+- **背景**：TASK-035 装机实测发现严格门控（base_url+api_key+模型三者必填）阻断 CLI 凭据回退链——用户机器走服务商环境变量回退（PARATERA_MAAS_URL/PARATERA_QIAO_API 等），UI 内反而无法开始审查。
+- **review 门控放宽**：非运行中 且 路径非空 且 settings 非空 且 **≥1 模型**；base_url/api_key **允许为空**（CLI 回退：凭据管理器 → OPENAI_API_KEY/PARATERA_QIAO_API；base_url → PARATERA_MAAS_URL，见 credentials.py:11、pipeline.py:159）。无可用凭据时 CLI 报错落「提示」卡（既有兜底）。
+- **状态灯修订**（ADR-0008 §5 红条件收窄）：缺模型 → 红「未配置供应商：请添加模型…」；有模型但缺 url/key → **黄**「Base URL/API Key 未填：将回退系统凭据/环境变量」；其余六态分支不变。
+- extract/cancel 门控、提示卡结构、步骤状态机不变。

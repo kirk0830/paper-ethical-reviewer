@@ -1,6 +1,6 @@
 # TASK-036: 构建脚本加固——UTF-8 BOM（PS 5.1 兼容）+ npm ci 占用防护（035 bug 2/3）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-035（装机实测发现 bug 2/3）
 - 设计依据：TASK-035 验收记录 bug 清单②③；docs/guide/build.md
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -29,3 +29,7 @@ BOM 在位；PS 5.1 与 pwsh 解析均过；占用预检命中即退出不进 np
 ## 交付报告（≤250 字）
 
 改动摘要、解析验证真实输出、防护逻辑验证方式与结果、假设与待决、建议组长补入 build.md 的排障条目。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：BOM 字节 `b'\xef\xbb\xbf'` ✓；PS 5.1 PSParser::Tokenize **556 tokens / errors=0** ✓；git 仅 scripts/build-desktop.ps1 ✓。子代理实测采信：pwsh 7.7.1 解析 errors=0；`-PrecheckOnly` 干跑命中真实 dev server 3 条占用项（PID 25900 监听 1420 + node/esbuild，**未杀真实服务**）EXITCODE=1 未进 npm ci；空闲端口模拟 hits=0 通过路径成立；构建主逻辑逐行零改动。**采信假设**：预检覆盖 npm ci/install 两分支、进程按仓库根 desktop 路径精确匹配防误判。排障建议已由组长落 build.md（BOM 勿删、EPERM 预检与 -PrecheckOnly、损坏修复指引）。提交：<hash 待回填>。

@@ -124,3 +124,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 | `npm run tauri build` 报前端构建失败 / 端口占用 | `vite` 端口 1420 被占用或 `desktop/dist` 并发写入 | 关闭占用进程或等待其它构建结束后重试；`beforeBuildCommand` 仅做构建不启 dev server，端口冲突多见于 `tauri dev` |
 | Tauri 报 `externalBin` 文件不存在 | `binaries/paper-review-x86_64-pc-windows-msvc.exe` 未生成或命名不符 | 确认第 3.4 步已复制且 target triple 与本机 Rust host 一致（`rustc -vV` 的 `host:`） |
 | NSIS 构建下载工具失败（`timeout: global`） | 网络无法直连 GitHub Release（NSIS / `nsis_tauri_utils.zip`、WebView2 bootstrapper） | 为构建进程设置代理（如 `HTTPS_PROXY=http://127.0.0.1:<port>`）后重试；Tauri 将工具缓存在 `%LOCALAPPDATA%\tauri\`，已缓存时复用 |
+| PowerShell 5.1 解析 `build-desktop.ps1` 报语法错误 | 脚本含中文注释，无 BOM 的 UTF-8 被 PS 5.1 按 ANSI 解析 | 脚本已保存为 **UTF-8 with BOM**（勿去掉 BOM）；或改用 pwsh 7 |
+| `npm ci` 报 EPERM 或中途失败、node_modules 损坏 | dev server（vite/esbuild，端口 1420）占用依赖文件 | 脚本已内置占用预检（命中即退出并提示停 dev server）；可先跑 `build-desktop.ps1 -PrecheckOnly` 干跑预检；失败后删除 `desktop/node_modules` 重试或改用 `npm install` |
+
+## 6. 安装位置与卸载行为（TASK-035 实测，用户裁定）
+
+- **交互安装器带目录选择页**（NSIS `MUI_PAGE_DIRECTORY`），可浏览选择任意盘符/目录（如 `D:\paper-ethical-reviewer`），缓解 C 盘空间压力；静默安装用 `/S /D=<目录>` 指定。
+- 默认安装目录 `%LOCALAPPDATA%\paper-ethical-reviewer`，CLI 配置/缓存位于其子目录 `paper-ethical-reviewer\`（platformdirs 路径）。**默认安装下卸载会连带清除 CLI 配置与缓存**——用户裁定此为期望的「卸载干净」行为，保留不改。
+- 审查报告位于 `%APPDATA%\paper-ethical-reviewer\reports\`（Roaming），**不随卸载删除**；安装到其他盘符时 CLI 配置/缓存仍在 C 盘原路径，卸载只清安装目录。
