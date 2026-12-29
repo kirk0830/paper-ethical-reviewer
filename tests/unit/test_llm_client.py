@@ -170,6 +170,53 @@ def test_response_format_400_degrades_and_persists() -> None:
     assert sleeps == []
 
 
+def test_image_rejection_400_does_not_degrade_json_mode() -> None:
+    """图像被拒的 400 不误判为 response_format 不支持，也不关闭 JSON 模式。"""
+    bodies: list[dict[str, Any]] = []
+    multimodal = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "看图"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAAA"},
+                },
+            ],
+        }
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _json_body(request)
+        bodies.append(payload)
+        if len(bodies) == 1:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "The image or video data is invalid. "
+                            "Please check the file, URL, or base64 encoding."
+                        )
+                    }
+                },
+            )
+        return httpx.Response(200, json=_ok_body('{"ok": 1}'))
+
+    client, requests, sleeps = _make_client(handler)
+    with pytest.raises(LlmError) as excinfo:
+        client.chat(multimodal)
+    assert excinfo.value.status_code == 400
+    assert len(requests) == 1
+    assert "response_format" in bodies[0]
+    assert sleeps == []
+
+    response = client.chat(_MESSAGES)
+    assert response.content == '{"ok": 1}'
+    assert len(requests) == 2
+    assert "response_format" in bodies[1]
+
+
 def test_422_also_degrades() -> None:
     """带 response_format 收到 422 同样触发降级。"""
 

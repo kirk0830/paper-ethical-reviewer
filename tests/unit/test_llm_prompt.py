@@ -101,10 +101,50 @@ def test_build_messages_structure_and_order() -> None:
     assert si_marker + "\n<!-- page: 1 -->\n补充\n<<<END DOC>>>" in user
 
 
+def test_default_prompt_multimodal_criteria_and_honest_boundary() -> None:
+    """默认提示词含图像审查判据且保留诚实边界，不再文本-only。"""
+    prompt = load_prompt()
+    for forbidden in (
+        "不提供原始图像像素",
+        "文本级核查",
+        "文本审查标准",
+        "无原始图像像素",
+    ):
+        assert forbidden not in prompt
+    for token in (
+        "页面渲染图像",
+        "坐标轴",
+        "图例",
+        "趋势",
+        "图注",
+        "复用",
+        "拼接",
+        "旋转",
+        "镜像",
+        "图内文字",
+        "视觉层面",
+        "已提供页面渲染图像",
+        "无像素级算法取证工具",
+    ):
+        assert token in prompt
+    for boundary in (
+        "像素级",
+        "差分图",
+        "标记图",
+        "噪声",
+        "不得声称",
+        "无法联网",
+        "已经运行程序",
+    ):
+        assert boundary in prompt
+
+
 def test_system_prompt_contains_schema_hints() -> None:
     """系统提示词包含固定 JSON 结构与证据规则要点。"""
     assert "只输出一个 JSON 对象" in SYSTEM_PROMPT
     assert "代码块围栏" in SYSTEM_PROMPT
+    assert "页面渲染图像" in SYSTEM_PROMPT
+    assert "逐字" in SYSTEM_PROMPT
     for token in (
         '"verdict"',
         '"risk_level"',

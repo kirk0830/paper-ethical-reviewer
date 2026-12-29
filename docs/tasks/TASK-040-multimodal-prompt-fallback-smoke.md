@@ -1,6 +1,6 @@
 # TASK-040: 多模态提示词重写 + 自动回退 + json_object 验证 + 真实冒烟
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-039（渲染/client/分批/缓存/配置已验收，705 passed）
 - 设计依据：`docs/adr/0015-multimodal-main-review.md` §3§4§5（权威）；探测报告待决项
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -42,3 +42,7 @@ ruff/fmt/pytest 全绿；提示词重写符合 ADR §5（图像判据+诚实边�
 ## 交付报告（≤350 字）
 
 完成事项、文件清单、命令真实数字、json 探测结论、冒烟结果（图像引用实例/tokens/耗时）、假设与待决、未做项（041 桌面）。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted；合并伪影另立 TASK-040-fix）**。组长独立复跑：ruff ✓、fmt 80 files ✓、pytest **716 passed**（705+11 零回归）✓；git 范围 prompt/prompt.py/client/pipeline + tests 4 文件 ✓。**组长独立审阅冒烟报告**（reports/task040-vision/0111138v1_d48098a0）：**真看图实证**——issue0（major/C）FIG.4 横轴 a.u. 刻度 5.0–8.0 + 3Å≈5.67a.u. 换算 + DZP 曲线视觉估读（跨模态单位不一致，文本审查不可得）；issue1 FIG.8 8000 原子数据点 vs 图注「run could not be performed」矛盾；issue3（A）p19 代码清单 L(1) 重复/L(2) 缺失自图像读出；issue5 上标 83 文献主题不匹配。**诚实边界守住**：limitations 明写「已提供页面渲染图像…无像素级算法取证工具」「细小数值只能视觉估读」；grade 多为 C（视觉估读不确定性）；summary「现有证据不足以认定人为不端」✓。json_object+图像兼容实证（HTTP 200 合法 JSON）✓；run_meta.vision 3 批 8/8/6 页集正确 ✓。**成本如实**：prompt 129,778/completion 63,383、365.8s（map-reduce 全文重复所致，高于 ADR 单调用 +47% 估算，已报用户，优化留后续）。**发现缺陷**：合并 limitations 含「各部分仅分别提供部分页面…未提供全文」批间视角伪影（并集实覆全 22 页）→ TASK-040-fix。提交：<hash 待回填>。

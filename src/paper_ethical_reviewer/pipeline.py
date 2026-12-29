@@ -38,6 +38,7 @@ from paper_ethical_reviewer.forensics.cache import ForensicsCache
 from paper_ethical_reviewer.forensics.stage import run_forensics_stage
 from paper_ethical_reviewer.llm import (
     LlmClient,
+    LlmError,
     PaperDocument,
     ReviewEngine,
     ReviewResult,
@@ -337,19 +338,67 @@ def _run_forensics(
     )
 
 
-def is_vision_rejection(error: Exception) -> bool:
-    """判断 LLM 错误是否属于可回退的端点拒图（400/413）。
+_VISION_REJECTION_STATUSES = frozenset({400, 413})
+_VISION_MESSAGE_STATUSES = frozenset({415, 422})
+_VISION_IMAGE_HINTS = (
+    "image",
+    "vision",
+    "multimodal",
+    "图像",
+    "视觉",
+    "图片",
+)
+_VISION_UNSUPPORTED_HINTS = (
+    "not support",
+    "unsupported",
+    "does not support",
+    "不支持",
+    "invalid image",
+    "image_url",
+    "image or video",
+)
 
-    本函数仅提供判断接口；自动回退纯文本重试由 TASK-040 接入。
+
+def is_vision_rejection(error: Exception) -> bool:
+    """判断 LLM 错误是否属于可回退的端点拒图（400/413/模型不支持）。
+
+    状态码 400/413 直接视为拒图；其他 4xx 或网络错误仅在错误消息同时
+    包含图像相关词与不支持/无效特征时视为拒图，避免把认证或限流错误
+    误判为拒图。
 
     Args:
         error: LLM 调用抛出的异常。
 
     Returns:
-        状态码为 400 或 413 时返回 True。
+        属于可回退的拒图错误时返回 True。
     """
     status = getattr(error, "status_code", None)
-    return status in (400, 413)
+    if status in _VISION_REJECTION_STATUSES:
+        return True
+    if status is not None and status not in _VISION_MESSAGE_STATUSES:
+        return False
+    message = str(error).lower()
+    if not any(hint in message for hint in _VISION_IMAGE_HINTS):
+        return False
+    return any(hint in message for hint in _VISION_UNSUPPORTED_HINTS)
+
+
+def _vision_fallback_limitation(error: Exception) -> str:
+    """生成自动回退纯文本时写入 limitations 的说明。
+
+    Args:
+        error: 触发回退的拒图异常（消息已由客户端脱敏）。
+
+    Returns:
+        记录回退原因的中文说明。
+    """
+    status = getattr(error, "status_code", None)
+    detail = " ".join(str(error).split())[:160]
+    prefix = f"HTTP {status}" if status is not None else "无状态码"
+    return (
+        f"LLM 端点拒绝图像输入（{prefix}：{detail}），"
+        "已自动回退为纯文本审查，图像视觉核查未执行。"
+    )
 
 
 def _load_page_images(
@@ -533,7 +582,27 @@ def review_paper(
         vision_dpi=cfg.vision.dpi,
     )
     started = time.perf_counter()
-    review_result, meta = engine.review(prompt, documents)
+    fallback_limitation: str | None = None
+    try:
+        review_result, meta = engine.review(prompt, documents)
+    except LlmError as exc:
+        if not (
+            use_vision
+            and any(doc.images for doc in documents)
+            and is_vision_rejection(exc)
+        ):
+            raise
+        fallback_limitation = _vision_fallback_limitation(exc)
+        text_documents = [
+            PaperDocument(
+                role=doc.role,
+                filename=doc.filename,
+                markdown=doc.markdown,
+            )
+            for doc in documents
+        ]
+        review_result, meta = engine.review(prompt, text_documents)
+        review_result.limitations.append(fallback_limitation)
     duration_s = time.perf_counter() - started
     _check_cancel(cancel_event)
     _emit(
@@ -557,7 +626,7 @@ def review_paper(
         "extraction": extraction_meta,
     }
     if use_vision:
-        run_meta["vision"] = {
+        vision_meta: dict[str, Any] = {
             "enabled": True,
             "dpi": cfg.vision.dpi,
             "max_images_per_request": cfg.vision.max_images_per_request,
@@ -569,6 +638,9 @@ def review_paper(
             "render": vision_render_meta,
             "warnings": vision_warnings,
         }
+        if fallback_limitation is not None:
+            vision_meta["fallback"] = fallback_limitation
+        run_meta["vision"] = vision_meta
     if cfg.forensics.enabled:
         _run_forensics(
             paper,

@@ -17,7 +17,7 @@ DEFAULT_PROMPT_PATH = (
 
 SYSTEM_PROMPT = (
     "你是学术论文伦理审查助手。请依据用户消息中“审查标准”一节，审查给定的"
-    "论文文本（正文与补充材料）。\n"
+    "论文文本（正文与补充材料）及页面渲染图像（如有）。\n"
     "只输出一个 JSON 对象，不得输出 JSON 以外的任何文字，不得使用 Markdown "
     "代码块围栏。\n"
     "JSON 结构必须严格为：\n"
@@ -34,7 +34,8 @@ SYSTEM_PROMPT = (
     "severity 只能是 critical、major、minor 之一；"
     "evidence_grade 只能取 A、B、C、D 之一。\n"
     "2. 若未发现问题，issues 为空数组 []。\n"
-    "3. evidence.quote 必须逐字摘自给定的论文文本，不得改写、翻译或编造。\n"
+    "3. evidence.quote 必须逐字摘自给定的论文文本或页面图像中可辨识的"
+    "原文标注，不得改写、翻译或编造。\n"
     '4. evidence.location 写文档名与页码/章节/图表号（如 "p.5 Fig.3"）；'
     'evidence.document 写文档文件名（如 "main.pdf"）；不得编造不存在的位置'
     "或引文。\n"

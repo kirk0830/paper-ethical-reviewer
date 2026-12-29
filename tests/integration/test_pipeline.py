@@ -1078,3 +1078,220 @@ def test_vision_enabled_batches_over_max_images_with_map_reduce(
         {"document": "paper.pdf", "pages": list(range(1, 9))},
         {"document": "paper.pdf", "pages": [9]},
     ]
+
+
+def _body_has_image_parts(body: dict[str, Any]) -> bool:
+    """判断请求体 user content 是否含 image_url 内容部分。
+
+    Args:
+        body: 请求体 JSON 字典。
+
+    Returns:
+        含图像内容部分时返回 True。
+    """
+    content = body["messages"][1]["content"]
+    return isinstance(content, list) and any(
+        isinstance(part, dict) and part.get("type") == "image_url"
+        for part in content
+    )
+
+
+def test_vision_rejection_400_falls_back_to_text_once(tmp_path: Path) -> None:
+    """端点 400 拒图时自动回退纯文本重试一次并记录 limitations。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        bodies.append(body)
+        if _body_has_image_parts(body):
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "The image or video data is invalid. "
+                            "Please check the file, URL, or base64 encoding."
+                        )
+                    }
+                },
+            )
+        return _chat_response()
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(bodies) == 2
+    assert _body_has_image_parts(bodies[0])
+    assert not _body_has_image_parts(bodies[1])
+    assert isinstance(bodies[1]["messages"][1]["content"], str)
+    assert "response_format" in bodies[1]
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["verdict"]["risk_level"] == "low"
+    assert len(data["issues"]) == 1
+    assert any(
+        "HTTP 400" in item and "纯文本" in item and "图像视觉核查未执行" in item
+        for item in data["limitations"]
+    )
+    vision = data["run"]["vision"]
+    assert vision["images"] == 0
+    assert vision["batches"] == []
+    assert vision["render"][0]["images"] == 1
+    assert "HTTP 400" in vision["fallback"]
+
+
+def test_vision_rejection_413_falls_back_to_text_once(tmp_path: Path) -> None:
+    """端点 413 拒图时同样自动回退纯文本一次。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        bodies.append(body)
+        if _body_has_image_parts(body):
+            return httpx.Response(413, text="payload too large")
+        return _chat_response()
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(bodies) == 2
+    assert not _body_has_image_parts(bodies[1])
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert any("HTTP 413" in item for item in data["limitations"])
+
+
+def test_vision_rejection_in_map_reduce_falls_back_to_text_single_call(
+    tmp_path: Path,
+) -> None:
+    """map-reduce 首批拒图后回退纯文本，按现行流程单次完成。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_text_pdf(9))
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        bodies.append(body)
+        if _body_has_image_parts(body):
+            return httpx.Response(
+                400, json={"error": {"message": "image input not supported"}}
+            )
+        return _chat_response()
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150, max_images=8),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(bodies) == 2
+    assert _body_has_image_parts(bodies[0])
+    assert not _body_has_image_parts(bodies[1])
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["run"]["mode"] == "single"
+    assert data["run"]["vision"]["batches"] == []
+    assert any("纯文本" in item for item in data["limitations"])
+
+
+def test_finish_length_empty_with_vision_does_not_trigger_vision_fallback(
+    tmp_path: Path,
+) -> None:
+    """finish=length 空正文按长度预算重试，不误触发纯文本回退。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": ""},
+                        "finish_reason": "length",
+                    }
+                ],
+                "model": "test-model",
+                "usage": {
+                    "prompt_tokens": 11,
+                    "completion_tokens": 7,
+                },
+            },
+        )
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=True, vision_dpi=150),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 0
+    outcome = summary.outcomes[0]
+    assert outcome.status == "failed"
+    assert outcome.error is not None
+    assert "生成预算耗尽" in outcome.error
+    assert len(bodies) == 2
+    assert all(_body_has_image_parts(body) for body in bodies)
+    assert bodies[1]["max_tokens"] >= 6000
+
+
+def test_vision_disabled_rejection_fails_without_text_fallback(
+    tmp_path: Path,
+) -> None:
+    """Vision 关闭时请求失败不触发纯文本回退，仅发一次请求。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            400, json={"error": {"message": "image input not supported"}}
+        )
+
+    client, _requests = _make_client(handler)
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=False),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 0
+    assert len(bodies) == 1

@@ -16,6 +16,30 @@ import httpx
 _ERROR_BODY_LIMIT = 300
 _BACKOFF_CAP_S = 30
 _LENGTH_RETRY_MIN_TOKENS = 6000
+_IMAGE_ERROR_HINTS = (
+    "image",
+    "vision",
+    "multimodal",
+    "图像",
+    "视觉",
+    "图片",
+)
+
+
+def _is_image_rejection_response(response: httpx.Response) -> bool:
+    """判断 400/422 响应是否更像图像输入被拒而非 JSON 模式不支持。
+
+    Args:
+        response: HTTP 响应。
+
+    Returns:
+        响应体含图像相关错误词且未提及 response_format 时为 True。
+    """
+    text = " ".join(response.text.lower().split())
+    if "response_format" in text:
+        return False
+    return any(hint in text for hint in _IMAGE_ERROR_HINTS)
+
 
 Message = Mapping[str, Any]
 ContentPart = Mapping[str, Any]
@@ -299,7 +323,11 @@ class LlmClient:
                         f"LLM 请求失败（网络错误）：{detail}"
                     ) from exc
                 status = response.status_code
-                if status in (400, 422) and "response_format" in payload:
+                if (
+                    status in (400, 422)
+                    and "response_format" in payload
+                    and not _is_image_rejection_response(response)
+                ):
                     self._json_mode_supported = False
                     continue
                 if status == 429 or status >= 500:
