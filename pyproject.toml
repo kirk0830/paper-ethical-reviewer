@@ -17,6 +17,7 @@ dependencies = [
     "tomli-w",
     "cryptography",
     "numpy",
+    "openpyxl",
 ]
 
 [project.scripts]

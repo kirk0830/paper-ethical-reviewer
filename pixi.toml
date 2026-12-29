@@ -10,6 +10,7 @@ python = "3.12.*"
 paper-ethical-reviewer = { path = ".", editable = true }
 cryptography = "*"
 numpy = "*"
+openpyxl = "*"
 
 [feature.dev.dependencies]
 pytest = "*"

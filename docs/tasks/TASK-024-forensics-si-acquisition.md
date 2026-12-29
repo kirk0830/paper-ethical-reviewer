@@ -1,6 +1,6 @@
 # TASK-024: 取证数值提取框架 + SI/数据文件直读（xlsx/csv/txt，零转录误差通道）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-021（CandidateSequence/ReplayHypothesis schema）、TASK-022（沙箱，供端到端验证调用）
 - 设计依据：`docs/adr/0011-seed-replay-forensics.md` §4（通道优先级）§5；`docs/research/seed-replay-forensics.md` §6.1（SI 直读为零误差主力通道）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -64,4 +64,4 @@ ruff/fmt ✓；pytest 全绿（xlsx/csv/txt 直读→铁证、数值列检测、
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长复跑：`ruff check .` ✓、`ruff format --check .` ✓（69 文件）、`pytest -q` **538 passed**（新增 27：26 单元 + 1 集成）✓；openpyxl 3.1.5 装入。git 范围：acquire.py + si_data_factory.py + 2 测试 + pixi.toml/lock/pyproject（+ ADR-0011 PDF 提示后续约定）。代码审阅：acquire.py 纯读无副作用；_analyze_table 数值列检测（占比≥0.8、最小长度 8、首非数值视表头跳过、常量列 min==max 跳过、空列跳过、MAX_POINTS=4096 截断）；precision 取列内最大小数位（decimal.Decimal exponent，上限 17）；location 锚点 file/sheet/column/column_name/rows/precision；xlsx openpyxl read_only/data_only + 延迟导入 + finally workbook.close()；csv utf-8-sig；txt 逗号/空白分列；后缀大小写不敏感，不支持后缀 UnsupportedFileTypeError、缺失/损坏 DataAcquisitionError。**组长独立探针**：合成 seed-42 xlsx→提取→沙箱重放 A 级 n=30 precision=2 锚点 rows=2-31；csv→A 级；纯文本文件→0 序列；.docx→UnsupportedFileTypeError。**采信的假设**：数值占比阈值 0.8/最小长度 8；首非数值单元格视表头；precision 列内最大小数位；超长截断 MAX_POINTS；不支持/缺失后缀抛异常，空文件/纯文本/空 sheet 返回空。**未做项**（后续卡）：PDF 文本层/矢量层 025、discover/pipeline 集成 026（含更新 TASK-023 PDF-only 提示）、VLM 027。提交：本次 feat commit。
