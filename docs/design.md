@@ -83,23 +83,28 @@
 
 目录 `reports/<paper-id>/`（`--out` 可改）：
 
-- `report.json`：
+- `report.json`（schema 1.1，ADR-0005）：
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "paper": {"id": "...", "documents": [{"file": "main.pdf", "role": "main", "sha256": "..."}]},
   "verdict": {"risk_level": "high|medium|low|none", "summary": "..."},
   "issues": [{
-    "category": "...", "severity": "critical|major|minor", "title": "...",
+    "category": "...", "severity": "critical|major|minor", "evidence_grade": "A|B|C|D", "title": "...",
     "description": "...", "evidence": [{"document": "main.pdf", "location": "p.5 Fig.3", "quote": "..."}],
     "rationale": "...", "suggestion": "..."
   }],
+  "limitations": ["无法执行代码复算", "..."],
   "run": {"model": "...", "reasoning_effort": "...", "prompt_sha256": "...", "mode": "single|map-reduce",
           "usage": {"prompt_tokens": 0, "completion_tokens": 0}, "duration_s": 0,
-          "extraction": [{"file": "main.pdf", "backend": "pypdfium2|mineru-api|paddle-api", "cache_hit": false, "pages": 0}]}
+          "extraction": [{"file": "main.pdf", "backend": "pypdfium2|mineru-api|paddleocr-api", "cache_hit": false, "pages": 0}]}
 }
 ```
-- `report.md`：由 `report.json` 渲染（结论 → 按严重度分组的问题及证据/建议 → 运行元信息）。
+- `risk_level` 语义：high=有值得正式调查的强异常证据；medium=重要疑点待核实；low=可疑但多种解释；none=未发现。
+- `severity`（影响程度）：critical=直接影响核心结论；major=影响重要结果；minor=局部展示问题。
+- `evidence_grade`（证据强度）：A=已直接复核的客观矛盾；B=较强异常证据待核实；C=可疑但多种解释；D=经核查可合理解释。
+- `limitations`：因材料/工具限制未能执行的检查（如无源数据无法复算、无图像像素无法取证、无联网无法检索 PubPeer/撤稿记录），由模型如实填写。
+- `report.md`：由 `report.json` 渲染（结论 → 按严重度排序的问题及证据等级/证据/建议 → 审查局限与未完成检查 → 运行元信息）。
 - `llm_raw.txt`：模型原始返回。
 
 ## 7. 配置与凭据
@@ -125,10 +130,11 @@ output_dir = "reports"
 cache_dir = ""             # 空 = LOCALAPPDATA 默认
 ```
 
-- 凭据（Windows 凭据管理器，服务名 `paper-ethical-reviewer`）：
-  - `llm.api_key`（环境变量兜底 `OPENAI_API_KEY`）
-  - `ocr.mineru.token`（兜底 `MINERU_API_TOKEN`）
-  - `ocr.paddleocr.api_key`（兜底 `PADDLEOCR_API_KEY`）
+- 凭据（Windows 凭据管理器，服务名 `paper-ethical-reviewer`；环境变量兜底按顺序）：
+  - `llm.api_key`：`OPENAI_API_KEY` → `PARATERA_QIAO_API`
+  - `ocr.mineru.token`：`MINERU_API_TOKEN` → `MINERU_API_KEY`
+  - `ocr.paddleocr.api_key`：`PADDLEOCR_API_KEY` → `PADDLE_OCR_API`
+- 其他环境变量：`llm.base_url` 为空时回退 `PARATERA_MAAS_URL`；PaddleOCR 读取 `PADDLE_OCR_URL`（完整 job 地址，默认官方 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`）与 `PADDLE_OCR_MODEL`（默认 `PaddleOCR-VL-1.8`）；显式构造参数优先于环境变量。MinerU API base 固定官方 `https://mineru.net/api/v4`。
 - 命令行覆盖：`--base-url --model --reasoning-effort --api-key`（仅本次运行生效，不落盘）。
 
 ## 8. CLI 界面
@@ -179,6 +185,5 @@ E:\paper-ethical-reviewer\
 
 ## 11. 待续项
 
-- 用户提供的正式审查提示词（先占位 `defaults/default_prompt.md`）。
-- PaddleOCR 官网 API 的具体接口细节（实现时按官方文档核实）。
+- 正式审查提示词：用户版本位于 `docs/prompts/default.txt`，适配版见 `defaults/default_prompt.md`（ADR-0005）；真实服务冒烟后再按效果迭代。
 - Tauri 壳界面设计、WebView2 安装模式、签名与更新（壳阶段再定）。

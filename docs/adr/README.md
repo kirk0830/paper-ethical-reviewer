@@ -23,3 +23,4 @@ ADr 记录对架构、技术选型或对外行为有长期影响的决定。每�
 | [0002](0002-ocr-layered-strategy.md) | PDF 文本化采用分层 OCR 策略（本地直提优先，MinerU 主 / PaddleOCR 备） | Accepted | 2026-12-29 |
 | [0003](0003-pypdfium2-local-extraction.md) | 本地 PDF 文本提取选用 pypdfium2 而非 PyMuPDF | Accepted | 2026-12-29 |
 | [0004](0004-desktop-tauri2-sidecar.md) | 桌面壳采用 Tauri 2 + sidecar，CLI 用 PyInstaller onedir 分发 | Accepted | 2026-12-29 |
+| [0005](0005-output-schema-1.1-and-prompt-adaptation.md) | 输出 schema 升至 1.1（evidence_grade / limitations）并适配提示词与环境变量 | Accepted | 2026-12-29 |

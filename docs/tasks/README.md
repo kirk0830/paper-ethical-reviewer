@@ -30,3 +30,4 @@
 | [TASK-004](TASK-004-llm-review.md) | LLM 层：schema、提示词、客户端、单次/分段审查 | TASK-001 | Accepted |
 | [TASK-005](TASK-005-cloud-ocr.md) | 云端 OCR 适配器（MinerU 主 / PaddleOCR 备）与抽取编排 | TASK-001、003 | Accepted |
 | [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | Accepted |
+| [TASK-007](TASK-007-prompt-adaptation-schema-1.1-env.md) | 提示词适配、输出 schema 1.1 与环境变量接入 | TASK-001~006 | In Progress |
