@@ -1,6 +1,6 @@
 # TASK-008: 真实链路冒烟（PaddleOCR 云识别 + DeepSeek 审查）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-007
 - 设计依据：`docs/design.md` §4.2、§5、§6、§7；`docs/guide/paddle-ocr-example.txt`
 - 工作目录：`E:\paper-ethical-reviewer`（Windows，bash shell）
@@ -84,3 +84,7 @@ done
 2. OCR 结果摘要（backend、pages、字符数、锚点数、cache_hit 两次结果、warnings、质量观察）；
 3. 审查结果摘要（退出码、耗时、prompt/completion tokens、risk_level、issues 条数及各条 severity/evidence_grade、limitations 条数与要点）；
 4. 产物路径（report 目录、events、extract 文件）与任何异常/待决。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。组长复核 `reports/0111138v1_d48098a0/`：schema 1.1、`extraction[0].backend=paddleocr-api`/`cache_hit=true`/`pages=22`、4 条 issues（均 minor/D）、6 条 limitations、`run.usage={prompt_tokens:38234, completion_tokens:7772}`、`duration_s≈27`、events 9 条齐全；`report.md` 渲染正常；密钥泄漏检查 3 项均 clean；`scratch/run1/` 保留了首次嵌套结构的失败产物。发现缺陷：schema 默认忽略多余字段导致 `issues`/`limitations` 嵌套在 `verdict` 内时被静默丢弃 → 另开 TASK-009 修复。
