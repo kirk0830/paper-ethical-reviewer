@@ -1,0 +1,358 @@
+use crate::settings::{self, Settings};
+use serde_json::Value;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const CLI_ENV_OVERRIDE: &str = "PAPER_REVIEW_CLI";
+pub const CLI_EXE_NAME: &str = "paper-review.exe";
+pub const ENV_BASE_URL: &str = "PAPER_REVIEW_LLM_BASE_URL";
+pub const ENV_API_KEY: &str = "PAPER_REVIEW_LLM_API_KEY";
+pub const ENV_MODEL: &str = "PAPER_REVIEW_LLM_MODEL";
+pub const ENV_REASONING_EFFORT: &str = "PAPER_REVIEW_LLM_REASONING_EFFORT";
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn find_cli() -> Result<PathBuf, String> {
+    if let Some(value) = env::var_os(CLI_ENV_OVERRIDE) {
+        let candidate = PathBuf::from(value);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join(CLI_EXE_NAME);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        roots.push(cwd);
+    }
+
+    for root in roots {
+        for ancestor in root.ancestors() {
+            let candidate = dev_cli_path(ancestor);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    Err(format!(
+        "未找到 paper-review CLI：请设置环境变量 {CLI_ENV_OVERRIDE}，或将 {CLI_EXE_NAME} 放在应用同目录 / 仓库 .pixi/envs/default/Scripts/ 下"
+    ))
+}
+
+fn dev_cli_path(root: &Path) -> PathBuf {
+    root.join(".pixi")
+        .join("envs")
+        .join("default")
+        .join("Scripts")
+        .join(CLI_EXE_NAME)
+}
+
+pub fn reports_dir() -> Result<PathBuf, String> {
+    Ok(settings::app_data_dir()?.join("reports"))
+}
+
+pub fn extract_output_path(reports_dir: &Path, pdf: &Path) -> PathBuf {
+    let mut file_name = pdf
+        .file_stem()
+        .map(OsStr::to_os_string)
+        .unwrap_or_else(|| OsString::from("paper"));
+    file_name.push(".md");
+    reports_dir.join("extract").join(file_name)
+}
+
+pub fn extract_args(pdf: &Path, reports_dir: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("extract"),
+        pdf.as_os_str().to_os_string(),
+        OsString::from("--out"),
+        extract_output_path(reports_dir, pdf).into_os_string(),
+    ]
+}
+
+pub fn review_args(path: &Path, reports_dir: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("review"),
+        path.as_os_str().to_os_string(),
+        OsString::from("--out"),
+        reports_dir.as_os_str().to_os_string(),
+        OsString::from("--events"),
+        OsString::from("-"),
+    ]
+}
+
+pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
+    let mut vars = vec![
+        ("PYTHONUTF8".to_string(), "1".to_string()),
+        ("PYTHONIOENCODING".to_string(), "utf-8".to_string()),
+    ];
+    let mut push = |name: &str, value: &str| {
+        if !value.trim().is_empty() {
+            vars.push((name.to_string(), value.to_string()));
+        }
+    };
+    push(ENV_BASE_URL, &settings.base_url);
+    push(ENV_API_KEY, &settings.api_key);
+    push(ENV_MODEL, &settings.selected_model);
+    push(ENV_REASONING_EFFORT, &settings.selected_effort);
+    vars
+}
+
+fn build_command(cli: &Path, args: &[OsString], settings: &Settings) -> Command {
+    let mut command = Command::new(cli);
+    command.args(args);
+    for (key, value) in session_env(settings) {
+        command.env(key, value);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+pub fn build_extract_command(
+    cli: &Path,
+    pdf: &Path,
+    reports_dir: &Path,
+    settings: &Settings,
+) -> Command {
+    build_command(cli, &extract_args(pdf, reports_dir), settings)
+}
+
+pub fn build_review_command(
+    cli: &Path,
+    path: &Path,
+    reports_dir: &Path,
+    settings: &Settings,
+) -> Command {
+    build_command(cli, &review_args(path, reports_dir), settings)
+}
+
+pub fn parse_stdout_line(line: &str) -> Option<Value> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(trimmed).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let unique = TEST_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = env::temp_dir().join(format!(
+            "paper-review-cli-test-{name}-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn extract_args_and_output_path() {
+        let pdf = PathBuf::from(r"C:\papers\my paper 中文.pdf");
+        let reports = PathBuf::from(r"C:\Users\pc\AppData\Roaming\paper-ethical-reviewer\reports");
+        let args = extract_args(&pdf, &reports);
+        assert_eq!(args[0], OsString::from("extract"));
+        assert_eq!(args[1], OsString::from(r"C:\papers\my paper 中文.pdf"));
+        assert_eq!(args[2], OsString::from("--out"));
+        assert_eq!(
+            args[3],
+            OsString::from(
+                r"C:\Users\pc\AppData\Roaming\paper-ethical-reviewer\reports\extract\my paper 中文.md"
+            )
+        );
+        assert_eq!(args.len(), 4);
+    }
+
+    #[test]
+    fn review_args_match_contract() {
+        let path = PathBuf::from(r"C:\papers");
+        let reports = PathBuf::from(r"C:\reports");
+        let args = review_args(&path, &reports);
+        assert_eq!(
+            args,
+            vec![
+                OsString::from("review"),
+                OsString::from(r"C:\papers"),
+                OsString::from("--out"),
+                OsString::from(r"C:\reports"),
+                OsString::from("--events"),
+                OsString::from("-"),
+            ]
+        );
+    }
+
+    #[test]
+    fn session_env_skips_empty_and_injects_non_empty() {
+        let empty = Settings::default();
+        let vars = session_env(&empty);
+        let keys: Vec<&str> = vars.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(keys.contains(&"PYTHONUTF8"));
+        assert!(keys.contains(&"PYTHONIOENCODING"));
+        assert!(!keys.contains(&ENV_BASE_URL));
+        assert!(!keys.contains(&ENV_API_KEY));
+        assert!(!keys.contains(&ENV_REASONING_EFFORT));
+        assert!(keys.contains(&ENV_MODEL));
+
+        let filled = Settings {
+            base_url: " https://api.example.com/v1 ".to_string(),
+            api_key: "sk-test-env-secret".to_string(),
+            selected_model: "model-x".to_string(),
+            selected_effort: "high".to_string(),
+            ..Settings::default()
+        };
+        let vars = session_env(&filled);
+        let get = |name: &str| {
+            vars.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(get(ENV_BASE_URL), Some(" https://api.example.com/v1 "));
+        assert_eq!(get(ENV_API_KEY), Some("sk-test-env-secret"));
+        assert_eq!(get(ENV_MODEL), Some("model-x"));
+        assert_eq!(get(ENV_REASONING_EFFORT), Some("high"));
+        assert_eq!(get("PYTHONUTF8"), Some("1"));
+        assert_eq!(get("PYTHONIOENCODING"), Some("utf-8"));
+    }
+
+    #[test]
+    fn build_command_sets_args_and_explicit_env_only() {
+        let cli = PathBuf::from(r"C:\cli\paper-review.exe");
+        let pdf = PathBuf::from(r"C:\papers\a.pdf");
+        let reports = PathBuf::from(r"C:\reports");
+        let settings = Settings {
+            base_url: "https://api.example.com/v1".to_string(),
+            api_key: "sk-test-command-secret".to_string(),
+            selected_model: "model-y".to_string(),
+            selected_effort: "".to_string(),
+            ..Settings::default()
+        };
+        let command = build_extract_command(&cli, &pdf, &reports, &settings);
+        assert_eq!(
+            command.get_program(),
+            OsStr::new(r"C:\cli\paper-review.exe")
+        );
+        let args: Vec<&OsStr> = command.get_args().collect();
+        assert_eq!(args[0], OsStr::new("extract"));
+        assert_eq!(args[1], OsStr::new(r"C:\papers\a.pdf"));
+        assert_eq!(args[2], OsStr::new("--out"));
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
+        let env_value = |name: &str| {
+            envs.iter()
+                .find(|(key, _)| *key == OsStr::new(name))
+                .and_then(|(_, value)| *value)
+        };
+        assert_eq!(
+            env_value(ENV_BASE_URL),
+            Some(OsStr::new("https://api.example.com/v1"))
+        );
+        assert_eq!(
+            env_value(ENV_API_KEY),
+            Some(OsStr::new("sk-test-command-secret"))
+        );
+        assert_eq!(env_value(ENV_MODEL), Some(OsStr::new("model-y")));
+        assert_eq!(env_value(ENV_REASONING_EFFORT), None);
+        assert_eq!(env_value("PYTHONUTF8"), Some(OsStr::new("1")));
+    }
+
+    #[test]
+    fn parse_stdout_line_separates_ndjson_and_plain_lines() {
+        let event = parse_stdout_line(r#"{"event":"run_started","count":1}"#)
+            .expect("json event must parse");
+        assert_eq!(event["event"], "run_started");
+        assert_eq!(event["count"], 1);
+        assert!(parse_stdout_line("backend: local_pypdfium2").is_none());
+        assert!(parse_stdout_line("   ").is_none());
+        assert!(parse_stdout_line("").is_none());
+    }
+
+    fn minimal_pdf() -> Vec<u8> {
+        let content = "BT /F1 12 Tf 72 720 Td (Hello ethical review smoke test.) Tj ET";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                content.len(),
+                content
+            ),
+        ];
+        let mut buffer: Vec<u8> = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(buffer.len());
+            buffer.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", index + 1, body).as_bytes());
+        }
+        let xref_offset = buffer.len();
+        buffer.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+        buffer.extend_from_slice(b"0000000000 65535 f \n");
+        for offset in &offsets {
+            buffer.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        buffer.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+                objects.len() + 1,
+                xref_offset
+            )
+            .as_bytes(),
+        );
+        buffer
+    }
+
+    #[test]
+    fn extract_smoke_with_local_cli() {
+        let Ok(cli_path) = find_cli() else {
+            eprintln!("skip extract smoke: local CLI not found");
+            return;
+        };
+        let dir = temp_dir("extract-smoke");
+        let pdf_path = dir.join("smoke.pdf");
+        std::fs::write(&pdf_path, minimal_pdf()).expect("write smoke pdf");
+        let reports = dir.join("reports");
+        let mut command =
+            build_extract_command(&cli_path, &pdf_path, &reports, &Settings::default());
+        command.arg("--ocr").arg("local");
+        let output = command.output().expect("run local extract");
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            panic!("extract failed with status {:?}: {stderr}", output.status);
+        }
+        let out_path = extract_output_path(&reports, &pdf_path);
+        let markdown = std::fs::read_to_string(&out_path).expect("read extracted markdown");
+        assert!(markdown.contains("Hello ethical review smoke test."));
+        let mut file = std::fs::File::create(dir.join("status.txt")).expect("create status file");
+        writeln!(file, "{:?}", output.status.code()).expect("write status file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -252,3 +252,21 @@ pixi run paper-review config set paths.cache_dir D:/paper-review-cache
 ```
 
 命中缓存时不会重复调用本地或云端抽取器，事件与 `report.json` 中 `cache_hit` 为 `true`。使用 `--no-cache` 可跳过缓存读取强制重抽，重抽结果仍会写回缓存。缓存可随时手动删除，不影响正确性。
+
+## 7. 桌面壳（Tauri 2，开发模式）
+
+源码位于 `desktop/`（Vite + TypeScript 前端 + `src-tauri/` Rust 后端），设计见 `docs/adr/0006-tauri-desktop-shell.md`。
+
+工具链位于仓库 `.toolchains/`（不入库），运行前先导出环境：
+
+```bash
+export RUSTUP_HOME='E:\paper-ethical-reviewer\.toolchains\rustup'
+export CARGO_HOME='E:\paper-ethical-reviewer\.toolchains\cargo'
+export PATH="/e/paper-ethical-reviewer/.toolchains/node/node-v22.24.0-win-x64:/e/paper-ethical-reviewer/.toolchains/cargo/bin:$PATH"
+cd desktop && npm install && npm run tauri dev
+```
+
+- 设置文件：`%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI 加密，首次启动自动创建默认文件），保存 Base URL、API Key、支持模型列表、当前模型、reasoning effort 支持档位（low/medium/high/xhigh/max 多选）与本次档位。
+- 点击「解析」/「审查」时，桌面壳以当前设置作为环境变量 `PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT`（仅非空值）注入 CLI 子进程；CLI 定位顺序：`PAPER_REVIEW_CLI` → 应用同目录 `paper-review.exe` → `.pixi/envs/default/Scripts/paper-review.exe`。
+- 桌面端报告输出目录：`%APPDATA%\paper-ethical-reviewer\reports\`（解析结果写到其 `extract\<stem>.md`；审查报告为 `<paper-id>/report.md` 并在界面预览）。
+- 测试：`cd desktop && npm run build`；`cd desktop/src-tauri && cargo test`。

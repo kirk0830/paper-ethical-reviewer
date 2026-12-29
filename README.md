@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-CLI 已完成提示词适配（schema 1.1）并通过 PaddleOCR + DeepSeek 真实服务冒烟（TASK-001~009 验收通过，见 `docs/tasks/`）。开发顺序：**CLI → Tauri 2 桌面壳 → 安装包分发**。
+CLI（schema 1.1，真实服务冒烟通过）与 Tauri 2 桌面壳（编译/单测通过）均已实现，TASK-001~012 验收通过（见 `docs/tasks/`）；待桌面端真实运行验证与安装包分发。
 
 ## 文档
 

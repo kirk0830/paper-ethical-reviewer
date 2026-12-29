@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>论文伦理审查</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="top-bar">
+        <h1>论文伦理审查</h1>
+        <button id="settings-btn" type="button">设置</button>
+      </header>
+
+      <main>
+        <section class="panel">
+          <label class="field-label" for="path-input">论文路径（PDF 文件或文件夹）</label>
+          <div class="path-row">
+            <input
+              id="path-input"
+              type="text"
+              placeholder="请输入或选择论文 PDF 路径 / 文件夹路径"
+              autocomplete="off"
+            />
+            <button id="browse-file-btn" type="button">选择文件</button>
+            <button id="browse-folder-btn" type="button">选择文件夹</button>
+          </div>
+          <div class="action-row">
+            <button id="extract-btn" type="button" class="primary">解析</button>
+            <button id="review-btn" type="button" class="primary">审查</button>
+            <button id="cancel-btn" type="button" class="danger" disabled>取消</button>
+          </div>
+          <div id="status-line" class="status-line" role="status">就绪</div>
+        </section>
+
+        <section class="panel grow">
+          <h2>运行日志</h2>
+          <pre id="log-panel" class="log-panel" aria-live="polite"></pre>
+        </section>
+
+        <section id="report-section" class="panel grow hidden">
+          <h2>审查报告</h2>
+          <div id="report-dir" class="report-dir"></div>
+          <pre id="report-content" class="report-content"></pre>
+        </section>
+      </main>
+
+      <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2 id="settings-title">设置</h2>
+          </div>
+          <div class="modal-body">
+            <div class="form-row">
+              <label for="base-url-input">Base URL</label>
+              <input id="base-url-input" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label for="api-key-input">API Key</label>
+              <input id="api-key-input" type="password" placeholder="请输入 API Key" autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label>支持的模型</label>
+              <ul id="models-list" class="models-list"></ul>
+              <div class="inline-row">
+                <input id="model-input" type="text" placeholder="输入模型名后点击添加" autocomplete="off" />
+                <button id="add-model-btn" type="button">添加</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="selected-model-select">当前模型</label>
+              <select id="selected-model-select"></select>
+            </div>
+            <div class="form-row">
+              <label>支持的 reasoning effort 档位</label>
+              <div id="efforts-group" class="efforts-group"></div>
+            </div>
+            <div class="form-row">
+              <label for="selected-effort-select">本次档位</label>
+              <select id="selected-effort-select"></select>
+            </div>
+            <div id="settings-error" class="error-text" role="alert"></div>
+          </div>
+          <div class="modal-footer">
+            <button id="settings-cancel-btn" type="button">取消</button>
+            <button id="settings-save-btn" type="button" class="primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

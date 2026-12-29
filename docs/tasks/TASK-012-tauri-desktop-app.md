@@ -1,6 +1,6 @@
 # TASK-012: Tauri 2 桌面壳实现（界面、DPAPI 加密设置、CLI 拉起与事件流）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-010（工具链）、TASK-011（CLI 环境变量覆盖）
 - 设计依据：`docs/adr/0006-tauri-desktop-shell.md`；`docs/design.md` §8、§10；`docs/guide/usage.md`
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -108,4 +108,4 @@ read_report_markdown(report_dir: String) -> Result<String, String>   // 读 <rep
 
 ## 验收记录
 
-（待填）
+- [2026-12-29] 验收：通过（组长接管验收：子代理在等待后台 cargo 编译时停止且未再返回最终报告）。组长独立复跑：`desktop/` 下 `npm run build` ✓（tsc + vite，dist 产物 8.8 kB JS）；`cargo fmt --check` ✓；`cargo test` 16 passed（settings 默认值/DPAPI 往返/密文不含 api_key/缺失创建/损坏备份重建/校验规则 + cli 参数与环境注入/NDJSON 解析/本地 CLI 真实 `extract` 冒烟）；`cargo build` 产物 `desktop/src-tauri/target/debug/paper-ethical-reviewer.exe`（13.6 MB）存在；审阅 `settings.rs`（DPAPI `CryptProtectData`/`CryptUnprotectData`、`%APPDATA%\paper-ethical-reviewer\settings.dat`、原子写、损坏备份）、`cli.rs`（CLI 定位顺序、参数构造、仅非空 `PAPER_REVIEW_LLM_*` 注入、`CREATE_NO_WINDOW`）、`lib.rs`（单实例运行、事件转发、`taskkill /T /F` 取消、`read_report_markdown`）与 `main.ts` / `index.html`（设置模态、模型列表增删、effort 多选联动、报告预览）均符合 ADR-0006 与任务卡。未做项：GUI 手动交互（点按钮/看窗）未由组长实际验证，需用户运行 `npm run tauri dev` 目视确认；`cargo clippy` 未执行（minimal 工具链未装 clippy）。
