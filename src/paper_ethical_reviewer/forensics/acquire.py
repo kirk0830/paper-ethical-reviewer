@@ -73,7 +73,7 @@ class AcquisitionResult:
 
 
 @dataclass(frozen=True)
-class _Table:
+class Table:
     """二维原始单元格表：每行为 ``(行号, 单元格列表)``。
 
     Attributes:
@@ -169,6 +169,7 @@ def _format_location(
     first_row: int,
     last_row: int,
     precision: int,
+    anchor_parts: tuple[str, ...] = (),
 ) -> str:
     """拼接可溯源的 ``location`` 锚点字符串。
 
@@ -180,12 +181,14 @@ def _format_location(
         first_row: 首值行号（1 起）。
         last_row: 末值行号（1 起）。
         precision: 推断的打印小数位。
+        anchor_parts: 追加在 ``file`` 之后的附加锚点片段（如
+            ``table=1``、``page=2``）。
 
     Returns:
         形如 ``file=...;sheet=...;column=...;rows=...;precision=...``
         的定位字符串。
     """
-    parts = [f"file={file_name}"]
+    parts = [f"file={file_name}", *anchor_parts]
     if sheet:
         parts.append(f"sheet={sheet}")
     parts.append(f"column={column_ref}")
@@ -196,16 +199,24 @@ def _format_location(
     return ";".join(parts)
 
 
-def _analyze_table(
-    table: _Table,
+def analyze_table(
+    table: Table,
     *,
-    path: Path,
+    document: str,
+    source_label: str,
+    anchor_parts: tuple[str, ...] = (),
 ) -> list[AcquiredSequence]:
     """从二维表中检测数值列并构造候选序列。
 
+    复用同一套数值列检测逻辑，允许调用方自定义 ``document`` 与
+    ``location`` 锚点片段（供 SI 文件、Markdown 表格、矢量坐标等通道
+    共用）。
+
     Args:
         table: 原始单元格表。
-        path: 数据文件路径（用于 document/location 锚点）。
+        document: 写入候选序列 ``document`` 字段的文档标识。
+        source_label: 写入 ``file=`` 锚点片段的来源名。
+        anchor_parts: 追加在 ``file=`` 之后的锚点片段。
 
     Returns:
         每条合格数值列对应的 ``AcquiredSequence`` 列表。
@@ -255,17 +266,18 @@ def _analyze_table(
         else:
             column_ref = str(column_index + 1)
         location = _format_location(
-            file_name=path.name,
-            sheet=table.sheet,
+            file_name=source_label,
+            sheet="",
             column_ref=column_ref,
             column_name=column_name,
             first_row=first_row,
             last_row=last_row,
             precision=precision,
+            anchor_parts=anchor_parts,
         )
         sequence = CandidateSequence(
             values=values,
-            document=str(path),
+            document=document,
             location=location,
         )
         results.append(
@@ -280,6 +292,31 @@ def _analyze_table(
             )
         )
     return results
+
+
+def _analyze_table(
+    table: Table,
+    *,
+    path: Path,
+) -> list[AcquiredSequence]:
+    """从二维表中检测数值列并构造候选序列（SI 文件缺省锚点）。
+
+    Args:
+        table: 原始单元格表。
+        path: 数据文件路径（用于 document/location 锚点）。
+
+    Returns:
+        每条合格数值列对应的 ``AcquiredSequence`` 列表。
+    """
+    anchor_parts: tuple[str, ...] = ()
+    if table.sheet:
+        anchor_parts = (f"sheet={table.sheet}",)
+    return analyze_table(
+        table,
+        document=str(path),
+        source_label=path.name,
+        anchor_parts=anchor_parts,
+    )
 
 
 def _xlsx_column_letter(index: int) -> str:
@@ -299,14 +336,14 @@ def _xlsx_column_letter(index: int) -> str:
     return letters
 
 
-def _read_xlsx_tables(path: Path) -> list[_Table]:
+def _read_xlsx_tables(path: Path) -> list[Table]:
     """用 openpyxl（read_only/data_only）读取工作簿全部工作表。
 
     Args:
         path: xlsx 文件路径。
 
     Returns:
-        每个工作表一张 ``_Table``。
+        每个工作表一张 ``Table``。
 
     Raises:
         DataAcquisitionError: 文件损坏或无法作为 xlsx 解析。
@@ -321,7 +358,7 @@ def _read_xlsx_tables(path: Path) -> list[_Table]:
         )
     except Exception as exc:
         raise DataAcquisitionError(f"无法读取 xlsx 文件: {path.name}") from exc
-    tables: list[_Table] = []
+    tables: list[Table] = []
     try:
         for sheet in workbook.worksheets:
             rows: list[tuple[int, list[CellValue]]] = []
@@ -335,7 +372,7 @@ def _read_xlsx_tables(path: Path) -> list[_Table]:
                 if not cells:
                     continue
                 rows.append((row_no, cells))
-            tables.append(_Table(sheet=sheet.title, rows=rows))
+            tables.append(Table(sheet=sheet.title, rows=rows))
     except Exception as exc:
         raise DataAcquisitionError(
             f"读取 xlsx 工作表失败: {path.name}"
@@ -345,14 +382,14 @@ def _read_xlsx_tables(path: Path) -> list[_Table]:
     return tables
 
 
-def _read_csv_table(path: Path) -> _Table:
+def _read_csv_table(path: Path) -> Table:
     """用标准库 csv 读取逗号分隔表。
 
     Args:
         path: csv 文件路径。
 
     Returns:
-        单个 ``_Table``（sheet 为空串）。
+        单个 ``Table``（sheet 为空串）。
 
     Raises:
         DataAcquisitionError: 文件无法打开或解码读取。
@@ -374,17 +411,17 @@ def _read_csv_table(path: Path) -> _Table:
                 rows.append((row_no, cells))
     except OSError as exc:
         raise DataAcquisitionError(f"无法读取 csv 文件: {path.name}") from exc
-    return _Table(sheet="", rows=rows)
+    return Table(sheet="", rows=rows)
 
 
-def _read_txt_table(path: Path) -> _Table:
+def _read_txt_table(path: Path) -> Table:
     """读取空白或逗号分列的纯文本表。
 
     Args:
         path: txt 文件路径。
 
     Returns:
-        单个 ``_Table``（sheet 为空串，行号为原始行号）。
+        单个 ``Table``（sheet 为空串，行号为原始行号）。
 
     Raises:
         DataAcquisitionError: 文件无法打开或读取。
@@ -407,7 +444,7 @@ def _read_txt_table(path: Path) -> _Table:
         if not cells:
             continue
         rows.append((line_no, cells))
-    return _Table(sheet="", rows=rows)
+    return Table(sheet="", rows=rows)
 
 
 def acquire_data_file(path: Path) -> AcquisitionResult:
