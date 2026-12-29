@@ -1,6 +1,6 @@
 # TASK-042: 重建安装包并重装验证（带 037/040/040-fix/041 全部修复）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-037/040/040-fix/041（全部已验收）
 - 设计依据：ADR-0014 §2（构建）、ADR-0015（多模态）、ADR-0012 修订（门控）；docs/guide/credentials-and-gating.md、docs/guide/build.md
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -39,3 +39,7 @@ export RUSTUP_HOME="/e/paper-ethical-reviewer/.toolchains/rustup" CARGO_HOME="/e
 ## 交付报告（≤350 字）
 
 步骤 1-5 真实数字、验证矩阵、假设与待决、bug 清单（只报告）、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立抽查：安装 exe 时间戳 **23:23:14 > 037 提交 22:34:01** ✓；sidecar sha256 前缀 **0DA6496D == dist** ✓；NSIS 40,906,805 B（23:23）✓；应用进程 PID 38848 存活 ✓；**报告独立读取**：verdict medium/5 issues/8 limitations、伪影（仅部分页面/未提供全文/仅分别提供）**0 命中** ✓；run.vision={enabled:true, dpi:150, images:2, batches pages[1,2]} ✓。**组长目检截图**（scratch/task042/03-gating-yellow.png）：安装版 topbar [夜晚模式][关于][设置]、模型 DeepSeek-V4.1-Flash-1214 已选、状态栏**黄点「Base URL/API Key 未填：将回退系统凭据/环境变量」**、进度带标题步骤同行 ✓——用户所报旧门控误报问题消除。**采信子代理实测**：预检命中 dev server 改手动等价步骤（未杀 dev server）；旧进程未运行直接 /S 覆盖；CDP 视觉节默认开/150、开始审查 enabled、提示卡 128px、关于模态、控制台 0 错；UI 全链路真实审查 132.99s（tokens 15230/22988、single 模式 2 图）；密钥零落地（settings.dat 未改写）。**bug 清单**：无。**未做**：22 页真实论文留用户自跑、卸载未执行。提交：<hash 待回填>。
