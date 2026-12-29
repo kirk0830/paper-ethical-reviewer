@@ -19,11 +19,16 @@ from paper_ethical_reviewer.llm.prompt import (
 
 
 def test_default_prompt_loads() -> None:
-    """未指定覆盖时加载默认占位提示词。"""
+    """未指定覆盖时加载适配版默认提示词。"""
     prompt = load_prompt()
     assert prompt == DEFAULT_PROMPT_PATH.read_text(encoding="utf-8").strip()
-    assert "占位默认提示词" in prompt
-    assert "数据与图像真实性" in prompt
+    assert "材料与能力边界" in prompt
+    assert "limitations" in prompt
+    assert "evidence_grade" in prompt
+    for token in ("`A` =", "`B` =", "`C` =", "`D` ="):
+        assert token in prompt
+    assert "不得声称" in prompt
+    assert "审查判据" in prompt
 
 
 def test_prompt_text_override() -> None:
@@ -110,5 +115,8 @@ def test_system_prompt_contains_schema_hints() -> None:
         '"location"',
         '"quote"',
         "逐字",
+        '"evidence_grade"',
+        "A|B|C|D",
+        '"limitations"',
     ):
         assert token in SYSTEM_PROMPT

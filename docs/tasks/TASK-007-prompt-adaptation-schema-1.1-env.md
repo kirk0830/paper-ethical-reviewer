@@ -1,6 +1,6 @@
 # TASK-007: 提示词适配、输出 schema 1.1 与环境变量接入
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-001~006
 - 设计依据：`docs/design.md` §4.2、§6、§7；`docs/adr/0005-output-schema-1.1-and-prompt-adaptation.md`；用户提示词 `docs/prompts/default.txt`；`docs/guide/paddle-ocr-example.txt`
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -110,3 +110,7 @@
 ## 交付报告格式（≤ 350 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（43 files）、`pytest -q` 345 passed；审阅适配后的 `default_prompt.md`（保留原判据、新增材料与能力边界、JSON 字段映射、A–D 分级、limitations）、`schema.py` / `prompt.py` / `credentials.py` / `pipeline.py` / `paddleocr_api.py` 改动与契约一致。接受的假设：MinerU base 固定官方地址；PaddleOCR 常量改为 `PADDLEOCR_DEFAULT_JOB_URL` / `PADDLEOCR_DEFAULT_MODEL`（默认 `PaddleOCR-VL-1.8`）。

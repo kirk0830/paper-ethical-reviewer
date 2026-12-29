@@ -7,10 +7,10 @@ import os
 import keyring
 
 SERVICE_NAME = "paper-ethical-reviewer"
-SECRET_ENV_VARS: dict[str, str] = {
-    "llm.api_key": "OPENAI_API_KEY",
-    "ocr.mineru.token": "MINERU_API_TOKEN",
-    "ocr.paddleocr.api_key": "PADDLEOCR_API_KEY",
+SECRET_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "llm.api_key": ("OPENAI_API_KEY", "PARATERA_QIAO_API"),
+    "ocr.mineru.token": ("MINERU_API_TOKEN", "MINERU_API_KEY"),
+    "ocr.paddleocr.api_key": ("PADDLEOCR_API_KEY", "PADDLE_OCR_API"),
 }
 
 
@@ -44,9 +44,10 @@ def get_secret(name: str) -> str | None:
         raise CredentialError(f"读取凭据 {name} 失败: {exc}") from exc
     if stored:
         return stored
-    env_value = os.environ.get(SECRET_ENV_VARS[name], "")
-    if env_value:
-        return env_value
+    for env_var in SECRET_ENV_VARS[name]:
+        env_value = os.environ.get(env_var, "")
+        if env_value:
+            return env_value
     return None
 
 

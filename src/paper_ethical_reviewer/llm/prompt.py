@@ -20,18 +20,23 @@ SYSTEM_PROMPT = (
     '{"verdict": {"risk_level": "high|medium|low|none", '
     '"summary": "总体结论（中文）"}, '
     '"issues": [{"category": "", "severity": "critical|major|minor", '
+    '"evidence_grade": "A|B|C|D", '
     '"title": "", "description": "", '
     '"evidence": [{"document": "", "location": "", "quote": ""}], '
-    '"rationale": "", "suggestion": ""}]}\n'
+    '"rationale": "", "suggestion": ""}], '
+    '"limitations": ["..."]}\n'
     "要求：\n"
     "1. verdict.risk_level 只能是 high、medium、low、none 之一；"
-    "severity 只能是 critical、major、minor 之一。\n"
+    "severity 只能是 critical、major、minor 之一；"
+    "evidence_grade 只能取 A、B、C、D 之一。\n"
     "2. 若未发现问题，issues 为空数组 []。\n"
     "3. evidence.quote 必须逐字摘自给定的论文文本，不得改写、翻译或编造。\n"
     '4. evidence.location 写文档名与页码/章节/图表号（如 "p.5 Fig.3"）；'
     'evidence.document 写文档文件名（如 "main.pdf"）；不得编造不存在的位置'
     "或引文。\n"
-    "5. 审查标准以用户消息中的“审查标准”一节为准。"
+    "5. limitations 列出因材料或工具限制未能执行的检查与原因，"
+    "无则输出 []。\n"
+    "6. 审查标准以用户消息中的“审查标准”一节为准。"
 )
 
 

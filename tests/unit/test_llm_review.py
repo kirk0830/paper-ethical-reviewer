@@ -36,6 +36,7 @@ def _issue(
     category: str = "data",
     quote: str = "逐字原文片段",
     severity: str = "major",
+    evidence_grade: str = "B",
 ) -> dict[str, Any]:
     """构造一条合法的问题字典。
 
@@ -44,6 +45,7 @@ def _issue(
         category: 问题类别。
         quote: 证据原文。
         severity: 严重度。
+        evidence_grade: 证据等级。
 
     Returns:
         问题字典。
@@ -51,6 +53,7 @@ def _issue(
     return {
         "category": category,
         "severity": severity,
+        "evidence_grade": evidence_grade,
         "title": title,
         "description": "问题描述",
         "evidence": [
@@ -70,6 +73,7 @@ def _result_json(
     risk: str = "low",
     summary: str = "总体结论",
     issues: list[dict[str, Any]] | None = None,
+    limitations: list[str] | None = None,
 ) -> str:
     """构造合法审查结果的 JSON 字符串。
 
@@ -77,14 +81,17 @@ def _result_json(
         risk: risk_level。
         summary: verdict.summary。
         issues: issues 列表。
+        limitations: limitations 列表。
 
     Returns:
         JSON 字符串。
     """
-    payload = {
+    payload: dict[str, Any] = {
         "verdict": {"risk_level": risk, "summary": summary},
         "issues": [] if issues is None else issues,
     }
+    if limitations is not None:
+        payload["limitations"] = limitations
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -418,6 +425,41 @@ def test_deterministic_merge_empty_partials() -> None:
     assert merged.verdict.risk_level == "none"
     assert merged.verdict.summary
     assert merged.issues == []
+    assert merged.limitations == []
+
+
+def test_deterministic_merge_limitations_and_grade() -> None:
+    """兜底合并对 limitations 并集去重，并保留首个问题的 evidence_grade。"""
+    partial_one = parse_review_json(
+        _result_json(
+            risk="low",
+            summary="摘要一",
+            issues=[_issue("问题一", evidence_grade="C")],
+            limitations=["无法运行代码复算", "无 Excel 源数据"],
+        )
+    )
+    partial_two = parse_review_json(
+        _result_json(
+            risk="medium",
+            summary="摘要二",
+            issues=[_issue("问题二", evidence_grade="A")],
+            limitations=["无 Excel 源数据", "无法联网检索"],
+        )
+    )
+    merged = deterministic_merge([partial_one, partial_two])
+    assert merged.limitations == [
+        "无法运行代码复算",
+        "无 Excel 源数据",
+        "无法联网检索",
+    ]
+    assert [issue.evidence_grade for issue in merged.issues] == ["C", "A"]
+
+
+def test_merge_prompt_mentions_new_fields() -> None:
+    """合并 system 提示词要求保留 evidence_grade 与 limitations。"""
+    assert '"evidence_grade"' in MERGE_SYSTEM_PROMPT
+    assert "A > B > C > D" in MERGE_SYSTEM_PROMPT
+    assert '"limitations"' in MERGE_SYSTEM_PROMPT
 
 
 def test_map_reduce_chunks_cover_all_page_anchors() -> None:

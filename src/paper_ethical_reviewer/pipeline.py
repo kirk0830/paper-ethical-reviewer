@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -143,9 +144,14 @@ def build_llm_client(
         ConfigError: base_url/model 为空，或 LLM 密钥缺失/读取失败。
     """
     base_url = cfg.llm.base_url.strip()
+    if not base_url:
+        base_url = os.environ.get("PARATERA_MAAS_URL", "").strip()
     model = cfg.llm.model.strip()
     if not base_url:
-        raise ConfigError("未配置 llm.base_url，请用 config set 设置。")
+        raise ConfigError(
+            "未配置 llm.base_url，请用 config set 设置，"
+            "或设置环境变量 PARATERA_MAAS_URL。"
+        )
     if not model:
         raise ConfigError("未配置 llm.model，请用 config set 设置。")
     if api_key_override is not None:

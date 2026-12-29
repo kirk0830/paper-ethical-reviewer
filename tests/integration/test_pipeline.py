@@ -14,6 +14,7 @@ from types import ModuleType
 from typing import Any
 
 import httpx
+import keyring
 import pytest
 
 from paper_ethical_reviewer import pipeline
@@ -26,6 +27,7 @@ from paper_ethical_reviewer.extract.base import (
 )
 from paper_ethical_reviewer.extract.local import LocalTextExtractor
 from paper_ethical_reviewer.extract.mineru_api import MinerUApiExtractor
+from paper_ethical_reviewer.extract.paddleocr_api import PaddleOcrApiExtractor
 from paper_ethical_reviewer.llm import LlmClient, prompt_sha256
 from paper_ethical_reviewer.pipeline import (
     RunCancelled,
@@ -45,6 +47,7 @@ _REVIEW_CONTENT = json.dumps(
             {
                 "category": "data",
                 "severity": "major",
+                "evidence_grade": "B",
                 "title": "数据描述不完整",
                 "description": "问题描述",
                 "evidence": [
@@ -58,6 +61,7 @@ _REVIEW_CONTENT = json.dumps(
                 "suggestion": "建议",
             }
         ],
+        "limitations": ["无法运行代码复算"],
     },
     ensure_ascii=False,
 )
@@ -248,7 +252,8 @@ def test_single_paper_success_and_report_fields(tmp_path: Path) -> None:
         _REVIEW_CONTENT
     )
     data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == "1.0"
+    assert data["schema_version"] == "1.1"
+    assert data["limitations"] == ["无法运行代码复算"]
     assert data["paper"] == {
         "id": paper_id,
         "documents": [{"file": "paper.pdf", "role": "main", "sha256": sha256}],
@@ -259,6 +264,7 @@ def test_single_paper_success_and_report_fields(tmp_path: Path) -> None:
     }
     assert len(data["issues"]) == 1
     assert data["issues"][0]["title"] == "数据描述不完整"
+    assert data["issues"][0]["evidence_grade"] == "B"
     run = data["run"]
     assert run["model"] == "test-model"
     assert run["reasoning_effort"] == "high"
@@ -625,6 +631,7 @@ def test_build_llm_client_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """build_llm_client 校验配置与密钥，支持调用方覆盖密钥。"""
+    monkeypatch.delenv("PARATERA_MAAS_URL", raising=False)
     cfg = _cfg()
     monkeypatch.setattr(pipeline, "get_secret", lambda name: None)
     with pytest.raises(ConfigError):
@@ -632,7 +639,7 @@ def test_build_llm_client_validation(
 
     override_cfg = cfg.model_copy(deep=True)
     override_cfg.llm.base_url = ""
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError, match="PARATERA_MAAS_URL"):
         build_llm_client(override_cfg, api_key_override="sk-x")
 
     model_cfg = cfg.model_copy(deep=True)
@@ -648,6 +655,62 @@ def test_build_llm_client_validation(
     assert isinstance(client, LlmClient)
     with pytest.raises(ConfigError):
         build_llm_client(cfg, api_key_override="")
+
+
+def test_build_llm_client_env_fallback_and_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """base_url 为空时回退 PARATERA_MAAS_URL；配置有值时优先配置。"""
+    captured: list[tuple[str, str, str]] = []
+
+    def fake_client(
+        base_url: str,
+        api_key: str,
+        model: str,
+        **kwargs: Any,
+    ) -> object:
+        del kwargs
+        captured.append((base_url, api_key, model))
+        return object()
+
+    monkeypatch.setattr(pipeline, "LlmClient", fake_client)
+    monkeypatch.setenv("PARATERA_MAAS_URL", "https://env.example/v1")
+    cfg = _cfg()
+    cfg.llm.base_url = ""
+    build_llm_client(cfg, api_key_override="sk-x")
+    assert captured[-1] == (
+        "https://env.example/v1",
+        "sk-x",
+        "test-model",
+    )
+
+    cfg2 = _cfg()
+    build_llm_client(cfg2, api_key_override="sk-y")
+    assert captured[-1][0] == "https://api.example.com/v1"
+
+    monkeypatch.delenv("PARATERA_MAAS_URL", raising=False)
+    with pytest.raises(ConfigError, match="PARATERA_MAAS_URL"):
+        build_llm_client(cfg, api_key_override="sk-z")
+
+
+def test_build_cloud_extractors_env_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MINERU_API_KEY / PADDLE_OCR_API 环境变量可构造对应抽取器。"""
+    monkeypatch.setattr(keyring, "get_password", lambda s, n: None)
+    for name in (
+        "MINERU_API_TOKEN",
+        "PADDLEOCR_API_KEY",
+        "PADDLE_OCR_URL",
+        "PADDLE_OCR_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("MINERU_API_KEY", "mineru-env-token")
+    monkeypatch.setenv("PADDLE_OCR_API", "paddle-env-key")
+    extractors = build_cloud_extractors(_cfg())
+    assert set(extractors) == {"mineru", "paddleocr"}
+    assert isinstance(extractors["mineru"], MinerUApiExtractor)
+    assert isinstance(extractors["paddleocr"], PaddleOcrApiExtractor)
 
 
 def test_build_cloud_extractors_skips_missing_tokens(

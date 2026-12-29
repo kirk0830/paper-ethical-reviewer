@@ -73,8 +73,14 @@ def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyring, "delete_password", fail)
     for name in (
         "OPENAI_API_KEY",
+        "PARATERA_QIAO_API",
+        "PARATERA_MAAS_URL",
         "MINERU_API_TOKEN",
+        "MINERU_API_KEY",
         "PADDLEOCR_API_KEY",
+        "PADDLE_OCR_API",
+        "PADDLE_OCR_URL",
+        "PADDLE_OCR_MODEL",
     ):
         monkeypatch.delenv(name, raising=False)
 

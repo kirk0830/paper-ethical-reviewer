@@ -55,6 +55,7 @@ def _issue(
     title: str,
     severity: str,
     *,
+    evidence_grade: str = "B",
     quote: str = "逐字引文片段",
     location: str = "p.5 Fig.3",
 ) -> Issue:
@@ -63,6 +64,7 @@ def _issue(
     Args:
         title: 问题标题。
         severity: 严重度。
+        evidence_grade: 证据等级。
         quote: 证据引文。
         location: 证据位置。
 
@@ -72,6 +74,7 @@ def _issue(
     return Issue(
         category="data",
         severity=severity,
+        evidence_grade=evidence_grade,
         title=title,
         description=f"{title}的描述",
         evidence=[
@@ -86,11 +89,15 @@ def _issue(
     )
 
 
-def _result(issues: list[Issue]) -> ReviewResult:
+def _result(
+    issues: list[Issue],
+    limitations: list[str] | None = None,
+) -> ReviewResult:
     """构造审查结果。
 
     Args:
         issues: 问题列表。
+        limitations: 审查局限列表。
 
     Returns:
         ReviewResult 实例。
@@ -98,6 +105,7 @@ def _result(issues: list[Issue]) -> ReviewResult:
     return ReviewResult(
         verdict=Verdict(risk_level="high", summary="总体风险较高"),
         issues=issues,
+        limitations=[] if limitations is None else limitations,
     )
 
 
@@ -166,7 +174,7 @@ def test_report_json_fields_complete(tmp_path: Path) -> None:
     raw_text = (report_dir / "report.json").read_text(encoding="utf-8")
     assert "问题一" in raw_text
     data = json.loads(raw_text)
-    assert data["schema_version"] == SCHEMA_VERSION == "1.0"
+    assert data["schema_version"] == SCHEMA_VERSION == "1.1"
     assert data["paper"] == {
         "id": "paper_12345678",
         "documents": [
@@ -187,13 +195,16 @@ def test_report_json_fields_complete(tmp_path: Path) -> None:
     assert set(issue) == {
         "category",
         "severity",
+        "evidence_grade",
         "title",
         "description",
         "evidence",
         "rationale",
         "suggestion",
     }
+    assert issue["evidence_grade"] == "B"
     assert issue["evidence"][0]["document"] == "main.pdf"
+    assert data["limitations"] == []
     assert data["run"] == _run_meta()
     assert (report_dir / "llm_raw.txt").read_text(encoding="utf-8") == ""
 
@@ -280,6 +291,46 @@ def test_render_markdown_lists_issues_in_order(tmp_path: Path) -> None:
     assert "关键逐字引文" in markdown
     assert "严重问题的理由" in markdown
     assert "严重问题的建议" in markdown
+    assert "- evidence_grade：B" in markdown
+
+
+def test_report_limitations_json_and_markdown(tmp_path: Path) -> None:
+    """Limitations 写入 JSON 顶层并在 Markdown 专节逐条渲染。"""
+    paper = _paper(tmp_path)
+    limitations = ["无法运行代码复算", "无图像像素"]
+    report_dir = write_report(
+        tmp_path / "reports",
+        paper,
+        _result([_issue("问题一", "major")], limitations),
+        _run_meta(),
+        "",
+    )
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["limitations"] == limitations
+    markdown = (report_dir / "report.md").read_text(encoding="utf-8")
+    assert "## 审查局限与未完成检查" in markdown
+    assert "- 无法运行代码复算" in markdown
+    assert "- 无图像像素" in markdown
+    issues_pos = markdown.index("## 问题")
+    limits_pos = markdown.index("## 审查局限与未完成检查")
+    run_pos = markdown.index("## 运行信息")
+    assert issues_pos < limits_pos < run_pos
+
+
+def test_report_markdown_empty_limitations(tmp_path: Path) -> None:
+    """Limitations 为空时 Markdown 该节写“无。”。"""
+    paper = _paper(tmp_path)
+    report_dir = write_report(
+        tmp_path / "reports",
+        paper,
+        _result([]),
+        _run_meta(),
+        "",
+    )
+    markdown = (report_dir / "report.md").read_text(encoding="utf-8")
+    section = markdown.split("## 审查局限与未完成检查", 1)[1]
+    section = section.split("## 运行信息", 1)[0]
+    assert "无。" in section
 
 
 def test_render_markdown_run_info(tmp_path: Path) -> None:

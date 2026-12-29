@@ -60,11 +60,24 @@ pixi run paper-review config set paths.output_dir reports
 
 密钥只保存在 Windows 凭据管理器（服务名 `paper-ethical-reviewer`）或环境变量中，不写入配置文件与报告。
 
-| 密钥名 | 用途 | 环境变量兜底 |
+| 密钥名 | 用途 | 环境变量兜底（按顺序取第一个非空） |
 |---|---|---|
-| `llm.api_key` | LLM 服务 API Key | `OPENAI_API_KEY` |
-| `ocr.mineru.token` | MinerU 云端 OCR token | `MINERU_API_TOKEN` |
-| `ocr.paddleocr.api_key` | PaddleOCR 云 API Key | `PADDLEOCR_API_KEY` |
+| `llm.api_key` | LLM 服务 API Key | `OPENAI_API_KEY` → `PARATERA_QIAO_API` |
+| `ocr.mineru.token` | MinerU 云端 OCR token | `MINERU_API_TOKEN` → `MINERU_API_KEY` |
+| `ocr.paddleocr.api_key` | PaddleOCR 云 API Key | `PADDLEOCR_API_KEY` → `PADDLE_OCR_API` |
+
+其他环境变量（不写入配置文件）：
+
+| 环境变量 | 用途 | 说明 |
+|---|---|---|
+| `PARATERA_MAAS_URL` | LLM base URL 兜底 | `llm.base_url` 为空时使用；仍为空则报配置错误 |
+| `PARATERA_QIAO_API` | LLM API Key 兜底 | 见上表第二顺位 |
+| `MINERU_API_KEY` | MinerU token 兜底 | 见上表第二顺位；MinerU API base 固定为官方 `https://mineru.net/api/v4`，`MINERU_BASE_URL` 不使用 |
+| `PADDLE_OCR_API` | PaddleOCR API Key 兜底 | 见上表第二顺位 |
+| `PADDLE_OCR_URL` | PaddleOCR 完整 job 地址 | 默认 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`；显式构造参数优先 |
+| `PADDLE_OCR_MODEL` | PaddleOCR 模型名 | 默认 `PaddleOCR-VL-1.8`；显式构造参数优先 |
+
+优先级：系统凭据管理器 > 环境变量兜底链（按表中顺序）> 常量默认值（仅 PaddleOCR 地址与模型）。
 
 写入系统凭据管理器（不回显）：
 
@@ -119,7 +132,7 @@ paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
 
 ### 3.2 审查标准与选项
 
-- `--prompt-file F`：用文件内容作为审查标准；`--prompt TEXT`：直接给出审查标准文本。两者互斥，同时给出退出 2。均不指定时使用内置默认审查标准。
+- `--prompt-file F`：用文件内容作为审查标准；`--prompt TEXT`：直接给出审查标准文本。两者互斥，同时给出退出 2。均不指定时使用内置默认审查标准（由用户提示词 `docs/prompts/default.txt` 适配得到的文本级审查版，见包内 `defaults/default_prompt.md`，含材料与能力边界、证据等级 A–D 与 `limitations` 要求）。
 - `--out DIR`：报告根目录，缺省为配置中的 `paths.output_dir`（默认 `reports`）。
 - `--ocr auto|always|local`：本 PDF 文本抽取模式，覆盖配置中的 `ocr.mode`：
   - `auto`：优先本地 pypdfium2 直提文本层；质量不达标或失败时转云端 OCR 主备链；
@@ -161,13 +174,15 @@ pixi run paper-review extract paper.pdf --ocr local
 
 每篇论文写入 `<out>/<paper-id>/`（`paper-id` 为来源名安全化后加 `_` 与正文 PDF sha256 前 8 位）：
 
-- `report.json`：结构化结果，顶层字段：
-  - `schema_version`：模式版本（当前 `"1.0"`）；
+- `report.json`（schema `1.1`）：结构化结果，顶层字段：
+  - `schema_version`：模式版本（当前 `"1.1"`）；
   - `paper`：`id` 与 `documents`（每项 `file` 仅文件名、`role` 为 `main`/`si`、`sha256`）；
-  - `verdict`：`risk_level`（`high|medium|low|none`）与 `summary`；
-  - `issues`：按 `critical → major → minor` 排序的问题列表，每项含 `category`、`severity`、`title`、`description`、`evidence`（`document`/`location`/`quote`）、`rationale`、`suggestion`；
+  - `verdict`：`risk_level`（`high|medium|low|none`；high=有值得正式调查的强异常证据，medium=重要疑点待核实，low=可疑但多种解释，none=未发现）与 `summary`；
+  - `issues`：按 `critical → major → minor` 排序的问题列表，每项含 `category`、`severity`、`evidence_grade`、`title`、`description`、`evidence`（`document`/`location`/`quote`）、`rationale`、`suggestion`；
+  - `limitations`：字符串数组，记录因材料/工具限制未能执行的检查及原因（如无法运行代码复算、无 Excel/源数据、无图像像素、无联网检索、文本抽取/OCR 不确定性）；
   - `run`：`model`、`reasoning_effort`、`prompt_sha256`、`mode`（`single`/`map-reduce`）、`usage`（`prompt_tokens`/`completion_tokens`）、`duration_s`、`extraction`（各 PDF 的 `file`、`backend`、`cache_hit`、`pages`、`quality_ok`）。
-- `report.md`：由 `report.json` 渲染的可读报告（结论 → 按严重度排序的问题及证据/建议 → 运行信息）。无问题写"未发现问题。"。
+- `evidence_grade`（证据强度）：`A`=已通过数据/文本直接复核的客观矛盾；`B`=较强异常证据仍需核实；`C`=可疑但多种解释；`D`=经核查可合理解释。等级仅针对证据强度，不代表认定造假。
+- `report.md`：由 `report.json` 渲染的可读报告（结论 → 按严重度排序的问题及 `evidence_grade`/证据/建议 → 审查局限与未完成检查 → 运行信息）。无问题写"未发现问题。"；无局限写"无。"。
 - `llm_raw.txt`：模型原始返回文本（可为空）。
 
 ## 5. 事件流与退出码

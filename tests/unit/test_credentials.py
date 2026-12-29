@@ -17,17 +17,18 @@ from paper_ethical_reviewer.credentials import (
 @pytest.fixture(autouse=True)
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """清除相关环境变量，避免测试受本机环境影响。"""
-    for env_var in SECRET_ENV_VARS.values():
-        monkeypatch.delenv(env_var, raising=False)
+    for env_vars in SECRET_ENV_VARS.values():
+        for env_var in env_vars:
+            monkeypatch.delenv(env_var, raising=False)
 
 
 def test_constants() -> None:
-    """服务名与环境变量映射符合契约。"""
+    """服务名与环境变量兜底链符合契约。"""
     assert SERVICE_NAME == "paper-ethical-reviewer"
     assert SECRET_ENV_VARS == {
-        "llm.api_key": "OPENAI_API_KEY",
-        "ocr.mineru.token": "MINERU_API_TOKEN",
-        "ocr.paddleocr.api_key": "PADDLEOCR_API_KEY",
+        "llm.api_key": ("OPENAI_API_KEY", "PARATERA_QIAO_API"),
+        "ocr.mineru.token": ("MINERU_API_TOKEN", "MINERU_API_KEY"),
+        "ocr.paddleocr.api_key": ("PADDLEOCR_API_KEY", "PADDLE_OCR_API"),
     }
 
 
@@ -50,6 +51,40 @@ def test_env_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyring, "get_password", lambda s, n: None)
     monkeypatch.setenv("MINERU_API_TOKEN", "env-token")
     assert get_secret("ocr.mineru.token") == "env-token"
+
+
+def test_env_fallback_second_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """首个环境变量未设置时回退到兜底链第二个。"""
+    monkeypatch.setattr(keyring, "get_password", lambda s, n: None)
+    monkeypatch.setenv("PARATERA_QIAO_API", "qiao-key")
+    assert get_secret("llm.api_key") == "qiao-key"
+    monkeypatch.setenv("MINERU_API_KEY", "mineru-key")
+    assert get_secret("ocr.mineru.token") == "mineru-key"
+    monkeypatch.setenv("PADDLE_OCR_API", "paddle-key")
+    assert get_secret("ocr.paddleocr.api_key") == "paddle-key"
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "second"),
+    [
+        ("llm.api_key", "OPENAI_API_KEY", "PARATERA_QIAO_API"),
+        ("ocr.mineru.token", "MINERU_API_TOKEN", "MINERU_API_KEY"),
+        ("ocr.paddleocr.api_key", "PADDLEOCR_API_KEY", "PADDLE_OCR_API"),
+    ],
+)
+def test_env_chain_order(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    first: str,
+    second: str,
+) -> None:
+    """兜底链按顺序取第一个非空环境变量。"""
+    monkeypatch.setattr(keyring, "get_password", lambda s, n: None)
+    monkeypatch.setenv(first, "first-value")
+    monkeypatch.setenv(second, "second-value")
+    assert get_secret(name) == "first-value"
+    monkeypatch.setenv(first, "")
+    assert get_secret(name) == "second-value"
 
 
 def test_missing_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,7 +10,7 @@ from typing import Any
 from paper_ethical_reviewer.discover import PaperSpec
 from paper_ethical_reviewer.llm.schema import ReviewResult
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 
 _REPORT_JSON_NAME = "report.json"
 _REPORT_MD_NAME = "report.md"
@@ -117,6 +117,7 @@ def _build_report(
         },
         "verdict": result.verdict.model_dump(),
         "issues": _sorted_issues(issues),
+        "limitations": list(result.limitations),
         "run": dict(run_meta),
     }
 
@@ -205,6 +206,7 @@ def _render_issue(index: int, issue: Mapping[str, Any]) -> list[str]:
         Markdown 行列表。
     """
     severity = _text(issue.get("severity"))
+    evidence_grade = _text(issue.get("evidence_grade"))
     category = _text(issue.get("category"))
     title = _text(issue.get("title"))
     description = _text(issue.get("description"))
@@ -215,6 +217,7 @@ def _render_issue(index: int, issue: Mapping[str, Any]) -> list[str]:
         "",
         f"- category：{category}",
         f"- severity：{severity}",
+        f"- evidence_grade：{evidence_grade}",
         f"- title：{title}",
         f"- description：{description}",
     ]
@@ -331,6 +334,20 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     else:
         for index, issue in enumerate(ordered, start=1):
             lines.extend(_render_issue(index, issue))
+    lines.extend(["## 审查局限与未完成检查", ""])
+    raw_limits = report.get("limitations")
+    limits = (
+        [_text(item) for item in raw_limits]
+        if isinstance(raw_limits, list)
+        else []
+    )
+    limits = [item for item in limits if item]
+    if not limits:
+        lines.extend(["无。", ""])
+    else:
+        for item in limits:
+            lines.append(f"- {item}")
+        lines.append("")
     lines.extend(["## 运行信息", ""])
     lines.extend(_render_run_info(_as_mapping(report.get("run"))))
     return "\n".join(lines).rstrip("\n") + "\n"

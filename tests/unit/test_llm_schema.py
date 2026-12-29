@@ -26,6 +26,7 @@ def _valid_payload() -> dict[str, Any]:
             {
                 "category": "数据与图像真实性",
                 "severity": "major",
+                "evidence_grade": "B",
                 "title": "图表疑似重复",
                 "description": "Fig.1 与 Fig.3 疑似重复使用。",
                 "evidence": [
@@ -49,7 +50,9 @@ def test_valid_payload_parses() -> None:
     assert len(result.issues) == 1
     issue = result.issues[0]
     assert issue.severity == "major"
+    assert issue.evidence_grade == "B"
     assert issue.evidence[0].location == "p.5 Fig.3"
+    assert result.limitations == []
 
 
 def test_issues_default_empty() -> None:
@@ -58,6 +61,41 @@ def test_issues_default_empty() -> None:
         {"verdict": {"risk_level": "none", "summary": "未发现问题。"}}
     )
     assert result.issues == []
+    assert result.limitations == []
+
+
+def test_limitations_parsed() -> None:
+    """Limitations 可解析字符串列表并原样保留。"""
+    payload = _valid_payload()
+    payload["limitations"] = ["无法运行代码复算", "无 Excel 源数据"]
+    result = ReviewResult.model_validate(payload)
+    assert result.limitations == ["无法运行代码复算", "无 Excel 源数据"]
+
+
+@pytest.mark.parametrize("grade", ["A", "B", "C", "D"])
+def test_evidence_grade_valid(grade: str) -> None:
+    """evidence_grade 接受 A/B/C/D。"""
+    payload = _valid_payload()
+    payload["issues"][0]["evidence_grade"] = grade
+    result = ReviewResult.model_validate(payload)
+    assert result.issues[0].evidence_grade == grade
+
+
+def test_evidence_grade_missing_rejected() -> None:
+    """缺少 evidence_grade 时被拒绝。"""
+    payload = _valid_payload()
+    del payload["issues"][0]["evidence_grade"]
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+@pytest.mark.parametrize("grade", ["E", "a", "", "AB", None])
+def test_evidence_grade_invalid_rejected(grade: object) -> None:
+    """非法 evidence_grade 被拒绝。"""
+    payload = _valid_payload()
+    payload["issues"][0]["evidence_grade"] = grade
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
 
 
 def test_issue_optional_fields_default() -> None:
@@ -66,6 +104,7 @@ def test_issue_optional_fields_default() -> None:
         {
             "category": "引用",
             "severity": "minor",
+            "evidence_grade": "C",
             "title": "引用格式",
             "description": "引用格式不规范。",
         }
@@ -73,6 +112,7 @@ def test_issue_optional_fields_default() -> None:
     assert issue.evidence == []
     assert issue.rationale == ""
     assert issue.suggestion == ""
+    assert issue.evidence_grade == "C"
 
 
 @pytest.mark.parametrize("risk", ["severe", "HIGH", ""])

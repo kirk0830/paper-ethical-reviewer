@@ -3,11 +3,14 @@ r"""PaddleOCR 官方云 API 适配器（AI Studio 异步任务，Bearer token）
 接口依据官方《异步 API 使用文档》（https://ai.baidu.com/ai-doc/AISTUDIO/fml7mozw5，
 更新 2026-12-03）与《API 配额规则和错误码说明》：
 
-- 基地址 ``https://paddleocr.aistudio-app.com``；
-- ``POST /api/v2/ocr/jobs``（multipart/form-data：``model``、
+- 完整 job 地址默认
+  ``https://paddleocr.aistudio-app.com/api/v2/ocr/jobs``，可用构造参数
+  ``job_url`` 或环境变量 ``PADDLE_OCR_URL`` 覆盖；
+- ``POST {job_url}``（multipart/form-data：``model``、
   ``optionalPayload``（JSON 字符串）、``file``），响应
-  ``data.jobId``；
-- ``GET /api/v2/ocr/jobs/{jobId}``，``data.state`` 取
+  ``data.jobId``；模型默认 ``PaddleOCR-VL-1.8``，可用构造参数
+  ``model`` 或环境变量 ``PADDLE_OCR_MODEL`` 覆盖；
+- ``GET {job_url}/{jobId}``，``data.state`` 取
   ``pending`` / ``running`` / ``done`` / ``failed``，完成后
   ``data.resultUrl`` 含 ``jsonUrl`` 与 ``markdownUrl``；
 - 下载 ``jsonUrl``（JSONL，每行 ``{"result": {"layoutParsingResults":
@@ -21,6 +24,7 @@ r"""PaddleOCR 官方云 API 适配器（AI Studio 异步任务，Bearer token）
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -34,9 +38,8 @@ from paper_ethical_reviewer.extract.base import (
     ExtractionResult,
 )
 
-PADDLEOCR_API_BASE = "https://paddleocr.aistudio-app.com"
-PADDLEOCR_JOBS_PATH = "/api/v2/ocr/jobs"
-PADDLEOCR_MODEL = "PaddleOCR-VL-1.6"
+PADDLEOCR_DEFAULT_JOB_URL = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
+PADDLEOCR_DEFAULT_MODEL = "PaddleOCR-VL-1.8"
 PADDLEOCR_OPTIONAL_PAYLOAD: dict[str, Any] = {
     "useDocOrientationClassify": False,
     "useDocUnwarping": False,
@@ -126,6 +129,29 @@ def _build_anchored_markdown(pages: list[str]) -> str:
     return "\n\n".join(blocks).strip()
 
 
+def _resolve_setting(
+    explicit: str | None,
+    env_var: str,
+    default: str,
+) -> str:
+    """按“显式参数 > 环境变量 > 默认值”解析设置。
+
+    Args:
+        explicit: 显式传入的参数值或 None。
+        env_var: 环境变量名。
+        default: 常量默认值。
+
+    Returns:
+        去空白后的生效值。
+    """
+    if explicit is not None and explicit.strip():
+        return explicit.strip()
+    env_value = os.environ.get(env_var, "").strip()
+    if env_value:
+        return env_value
+    return default
+
+
 class PaddleOcrApiExtractor:
     """PaddleOCR 官方云 API 抽取器。"""
 
@@ -136,7 +162,8 @@ class PaddleOcrApiExtractor:
         self,
         api_key: str,
         *,
-        base_url: str = PADDLEOCR_API_BASE,
+        job_url: str | None = None,
+        model: str | None = None,
         transport: httpx.BaseTransport | None = None,
         poll_interval_s: float = 3.0,
         timeout_s: float = 600.0,
@@ -146,9 +173,11 @@ class PaddleOcrApiExtractor:
         """初始化抽取器。
 
         Args:
-            api_key: AI Studio 访问令牌（PADDLEOCR_ACCESS_TOKEN），不能
-                为空。
-            base_url: API 基地址，默认 ``PADDLEOCR_API_BASE``。
+            api_key: AI Studio 访问令牌（PADDLE_OCR_API），不能为空。
+            job_url: 完整 job 地址；None 或空白时依次取环境变量
+                ``PADDLE_OCR_URL`` 与 ``PADDLEOCR_DEFAULT_JOB_URL``。
+            model: 模型名；None 或空白时依次取环境变量
+                ``PADDLE_OCR_MODEL`` 与 ``PADDLEOCR_DEFAULT_MODEL``。
             transport: 可选 ``httpx`` transport，测试时传入
                 MockTransport。
             poll_interval_s: 轮询间隔秒数，必须为正。
@@ -166,7 +195,12 @@ class PaddleOcrApiExtractor:
         if timeout_s < 0:
             raise ValueError("timeout_s 不能为负")
         self._api_key = api_key.strip()
-        self._base_url = base_url.strip().rstrip("/")
+        self._job_url = _resolve_setting(
+            job_url, "PADDLE_OCR_URL", PADDLEOCR_DEFAULT_JOB_URL
+        ).rstrip("/")
+        self._model = _resolve_setting(
+            model, "PADDLE_OCR_MODEL", PADDLEOCR_DEFAULT_MODEL
+        )
         self._transport = transport
         self._poll_interval_s = poll_interval_s
         self._timeout_s = timeout_s
@@ -177,9 +211,9 @@ class PaddleOcrApiExtractor:
         """返回任务提交/查询的 URL。
 
         Returns:
-            ``{base_url}/api/v2/ocr/jobs``。
+            解析后的完整 job 地址。
         """
-        return f"{self._base_url}{PADDLEOCR_JOBS_PATH}"
+        return self._job_url
 
     def _headers(self) -> dict[str, str]:
         """返回带 Bearer 鉴权的请求头。
@@ -251,7 +285,7 @@ class PaddleOcrApiExtractor:
             self._jobs_url(),
             headers=self._headers(),
             data={
-                "model": PADDLEOCR_MODEL,
+                "model": self._model,
                 "optionalPayload": json.dumps(
                     PADDLEOCR_OPTIONAL_PAYLOAD,
                     ensure_ascii=False,

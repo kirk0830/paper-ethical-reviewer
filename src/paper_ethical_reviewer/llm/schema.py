@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 RiskLevel = Literal["high", "medium", "low", "none"]
 Severity = Literal["critical", "major", "minor"]
+EvidenceGrade = Literal["A", "B", "C", "D"]
 
 
 def _reject_blank(value: str) -> str:
@@ -44,6 +45,7 @@ class Issue(BaseModel):
 
     category: str
     severity: Severity
+    evidence_grade: EvidenceGrade
     title: str
     description: str
     evidence: list[Evidence] = Field(default_factory=list)
@@ -69,3 +71,4 @@ class ReviewResult(BaseModel):
 
     verdict: Verdict
     issues: list[Issue] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)

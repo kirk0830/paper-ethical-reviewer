@@ -42,18 +42,22 @@ MERGE_SYSTEM_PROMPT = (
     "你是学术论文伦理审查助手。用户消息给出同一篇论文分段审查得到的多个"
     "部分结果（JSON 数组）。请合并为一个结果：\n"
     "1. 只合并去重，不得新增任何问题或证据，不得编造引文。\n"
-    "2. 重复问题只保留一条，保留其中最严重的 severity。\n"
-    "3. 不得丢弃任何有效问题。\n"
-    "4. 重新计算 verdict.risk_level（取各部分最高）与 verdict.summary"
+    "2. 重复问题只保留一条，保留其中最严重的 severity（critical > major "
+    "> minor），evidence_grade 取更强等级（A > B > C > D）。\n"
+    "3. 不得丢弃任何有效问题；每条问题保留其 evidence_grade。\n"
+    "4. limitations 取各部分并集去重（保持出现顺序），不得丢弃。\n"
+    "5. 重新计算 verdict.risk_level（取各部分最高）与 verdict.summary"
     "（中文总体结论）。\n"
-    "5. 只输出一个 JSON 对象，不得输出 JSON 以外的文字或代码块围栏，"
+    "6. 只输出一个 JSON 对象，不得输出 JSON 以外的文字或代码块围栏，"
     "结构严格为：\n"
     '{"verdict": {"risk_level": "high|medium|low|none", '
     '"summary": "总体结论（中文）"}, '
     '"issues": [{"category": "", "severity": "critical|major|minor", '
+    '"evidence_grade": "A|B|C|D", '
     '"title": "", "description": "", '
     '"evidence": [{"document": "", "location": "", "quote": ""}], '
-    '"rationale": "", "suggestion": ""}]}'
+    '"rationale": "", "suggestion": ""}], '
+    '"limitations": ["..."]}'
 )
 
 
@@ -316,9 +320,18 @@ def deterministic_merge(partials: Sequence[ReviewResult]) -> ReviewResult:
     summary = "；".join(summaries)[:_SUMMARY_LIMIT]
     if not summary:
         summary = "无可用的分块摘要"
+    limitations: list[str] = []
+    seen_limits: set[str] = set()
+    for part in partials:
+        for item in part.limitations:
+            if item in seen_limits:
+                continue
+            seen_limits.add(item)
+            limitations.append(item)
     return ReviewResult(
         verdict=Verdict(risk_level=risk_level, summary=summary),
         issues=issues,
+        limitations=limitations,
     )
 
 
