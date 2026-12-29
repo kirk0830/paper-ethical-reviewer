@@ -1,0 +1,32 @@
+# docs/tasks/ 任务卡体系
+
+任务卡是组长切分给子代理的工作单元，入库留痕，作为验收依据。
+
+## 规则
+
+- 命名：`TASK-NNN-kebab-case.md`，编号三位递增。
+- 状态：`Pending` → `In Progress` → `Review`（子代理已交付、待验收）→ `Accepted` / `Rework`。
+- 按依赖顺序**一次只派一张**；验收通过并提交后再派下一张（同一仓库串行写入，避免冲突）。
+- **子代理禁止提问**：任务卡与派发 prompt 必须自包含；歧义按任务卡约定或最合理默认执行，并写入交付报告"假设与待决"。
+- 子代理不执行 `git commit` / `git push`，不改 git 配置；由组长验收后提交。
+- 验收由组长独立运行 lint / 测试、检查 `git diff` 与关键文件完成，不以子代理自述为准。
+- 验收不通过：在本卡"验收记录"写明不通过项；重新派发新子代理（不可续跑，须写明剩余范围）或追加 `TASK-NNN-fix` 卡。
+
+## 验收记录格式
+
+每张卡验收后在本卡末尾追加：
+
+```
+- [YYYY-MM-DD] 验收：通过/不通过。命令结果：ruff ✓、pytest N passed；检查要点：…；提交：<hash>
+```
+
+## 索引
+
+| 任务卡 | 标题 | 依赖 | 状态 |
+|---|---|---|---|
+| [TASK-001](TASK-001-scaffold-config-credentials-events.md) | 项目骨架、pixi 环境、配置、凭据、事件与 config 子命令 | 无 | In Progress |
+| [TASK-002](TASK-002-discover.md) | 输入发现与分组（discover.py） | TASK-001 | Pending |
+| [TASK-003](TASK-003-extract-local-cache.md) | 本地文本层抽取（pypdfium2）、质量检测与 sha256 缓存 | TASK-001 | Pending |
+| [TASK-004](TASK-004-llm-review.md) | LLM 层：schema、提示词、客户端、单次/分段审查 | TASK-001 | Pending |
+| [TASK-005](TASK-005-cloud-ocr.md) | 云端 OCR 适配器（MinerU 主 / PaddleOCR 备）与抽取编排 | TASK-001、003 | Pending |
+| [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | Pending |

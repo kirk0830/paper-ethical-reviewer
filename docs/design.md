@@ -156,10 +156,12 @@ paper-review --version / --help
 
 ## 9. 代码结构
 
+开发环境：pixi 管理（`pixi.toml`，Python 3.12）；代码风格：Google Python Style Guide + ruff（80 列）。
+
 ```
 E:\paper-ethical-reviewer\
-  pyproject.toml  README.md
-  docs/design.md  docs/research/*.md
+  pyproject.toml  pixi.toml  README.md
+  docs/design.md  docs/research/*.md  docs/tasks/*.md
   src/paper_ethical_reviewer/
     cli.py config.py credentials.py discover.py events.py pipeline.py report.py
     extract/  base.py local.py mineru_api.py paddleocr_api.py cache.py

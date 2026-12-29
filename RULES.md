@@ -44,10 +44,13 @@
 7. **发布**：产物只写入 `dist/`，不入库；打包与发布步骤记入 `docs/guide/`。
 8. **收尾**：临时脚本与中间产物清理或留在 `scratch/`，不污染仓库。
 
-## 5. 编码约定
+## 5. 编码约定与开发环境
 
-- Python 3.12+，使用类型标注；包布局 `src/paper_ethical_reviewer/`。
-- 依赖写入 `pyproject.toml`（有 lock 文件则一并提交）；依赖宁少勿多，新增依赖须有理由。
+- Python 3.12+，包布局 `src/paper_ethical_reviewer/`。
+- 代码风格遵循 **Google Python Style Guide**：每行 ≤ 80 列、4 空格缩进、命名 `snake_case` / `CapWords` / `UPPER_CASE`、公共模块/类/函数写 Google 风格 docstring（`Args:` / `Returns:` / `Raises:` 节，正文可用中文）、全量类型标注、导入按标准库/第三方/本项目三组。前端阶段（Tauri）遵循 Google TypeScript Style Guide。
+- 风格检查用 `ruff`（配置在 `pyproject.toml`）：提交前 `pixi run ruff check .` 与 `pixi run ruff format --check .` 必须通过。
+- 开发环境用 **pixi** 管理（`pixi.toml` 入库，`.pixi/` 不入库）：统一以 `pixi run <cmd>` 执行（`pixi run pytest`、`pixi run paper-review ...`）。
+- 运行依赖写入 `pyproject.toml`；依赖宁少勿多，新增依赖须有理由。
 - 不提交任何密钥、凭据或个人 token；凭据只进 Windows 凭据管理器或环境变量，不写入配置明文、代码、日志或报告。
 - 测试禁止真实调用付费 API / 云端 OCR，一律 mock（见 `tests/README.md`）。
 - 代码默认不写注释；仅在"为什么"不明显处写一行。
@@ -55,7 +58,16 @@
 
 ## 6. 禁区
 
-- 不提交 `dist/`（README 除外）、`scratch/`、`reports/`、`.venv/`、缓存与日志。
+- 不提交 `dist/`（README 除外）、`scratch/`、`reports/`、`.venv/`、`.pixi/`、缓存与日志。
 - 不修改历史 ADR 的决策内容，只能新增 ADR 或将其状态标为 Superseded。
 - 不伪造测试结果或调研结论；未核实的事实必须标注"不确定"。
 - 不在仓库根目录堆放临时文件。
+
+## 7. 子代理协作流程
+
+- **分工**：主对话（组长）只做设计思考、任务切分、写任务卡与提示词、验收、向用户汇报与讨论方向；调研、实现、测试等动手工作全部派发给名称以 `-bqiao` 结尾的子代理。
+- **任务卡**：每项工作先写成 `docs/tasks/TASK-NNN-*.md`（入库），必须自包含：背景、范围、接口契约、行为细节、验收标准、禁区、交付报告格式。
+- **子代理禁止提问**：任务卡与派发 prompt 必须让子代理无需向用户或组长确认；子代理不得提问、不得等待确认，遇歧义按任务卡约定或最合理默认执行，并在交付报告"假设与待决"一节列出。
+- **一次一张卡**：按依赖顺序派发；每张卡验收通过并提交后再派下一张（避免同一仓库并发写冲突）。子代理不执行 `git commit` / `git push`，由组长验收后提交。
+- **验收**：组长独立运行 `pixi run ruff check .`、`pixi run ruff format --check .`、`pixi run pytest`，检查 `git status` / `git diff` 与关键文件内容，逐条对照验收标准；不通过则写返工说明并重新派发子代理。
+- **续做**：子代理会话不可续跑，需要续做时新派代理，并在任务卡 / prompt 中写明剩余范围。

@@ -20,13 +20,22 @@
 ## 目录地图
 
 ```
-docs/        design.md（设计定稿）、adr/（决策记录）、research/（调研存档）、guide/（使用与构建指南，待补）
+docs/        design.md（设计定稿）、adr/（决策记录）、research/（调研存档）、guide/（使用与构建指南，待补）、tasks/（任务卡）
 src/         源码（src 布局，待建）
 tests/       测试（unit / integration / fixtures，规则见 tests/README.md）
 dist/        发布产物临时目录（可随时清空，仅 README 入库）
 scratch/     临时作业目录（随时可删，完全不入库）
 reports/     CLI 默认报告输出（不入库）
 ```
+
+## 代码规范与开发环境
+
+- **Google Python Style Guide**：≤ 80 列、4 空格缩进、Google 风格 docstring（`Args:` / `Returns:` / `Raises:`）、全量类型标注、导入三组排序；前端阶段用 Google TypeScript Style Guide。
+- 环境用 **pixi** 管理（`pixi.toml` 入库，`.pixi/` 不入库），命令统一 `pixi run ...`：
+  - `pixi run ruff check .`、`pixi run ruff format --check .`
+  - `pixi run pytest -q`
+  - `pixi run paper-review ...`
+- 任务卡在 `docs/tasks/`，实现必须严格按所派任务卡的契约与禁区执行。
 
 ## 每次任务的标准流程
 
@@ -45,3 +54,4 @@ reports/     CLI 默认报告输出（不入库）
 - 不删除或改写他人的未提交改动；不执行 `git reset --hard`、强推等破坏性操作。
 - 面向用户用中文；首次出现的术语、缩写、参数先给定义再使用。
 - 实现任何功能前先查 `docs/design.md` 是否已有约定，避免另起一套。
+- 被派发为子代理时**禁止提问**：不向用户或组长确认，遇歧义按任务卡默认执行并把假设写进交付报告；不执行 `git commit` / `git push`，由组长验收后提交。
