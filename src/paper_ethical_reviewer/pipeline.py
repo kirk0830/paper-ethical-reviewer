@@ -322,6 +322,8 @@ def _run_forensics(
         "candidates": outcome.candidate_count,
         "matches": outcome.match_count,
         "disclosed": outcome.disclosed_count,
+        "raster_candidates": outcome.raster_candidate_count,
+        "raster_transcribed": outcome.raster_transcribed_count,
         "report_subdir": (
             str(outcome.report_subdir)
             if outcome.report_subdir is not None
@@ -335,6 +337,8 @@ def _run_forensics(
         candidates=outcome.candidate_count,
         matches=outcome.match_count,
         disclosed=outcome.disclosed_count,
+        raster_candidates=outcome.raster_candidate_count,
+        raster_transcribed=outcome.raster_transcribed_count,
     )
 
 

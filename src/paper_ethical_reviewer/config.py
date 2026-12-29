@@ -19,6 +19,7 @@ APP_NAME = "paper-ethical-reviewer"
 DEFAULT_CONTEXT_WINDOW = 128000
 DEFAULT_SEED_BUDGET = 100000
 DEFAULT_TIME_BUDGET_S = 600
+DEFAULT_VISION_MAX_PAGES = 4
 
 _STR_KEYS = frozenset(
     {
@@ -95,6 +96,7 @@ class ForensicsVisionConfig(_Section):
 
     base_url: str = ""
     model: str = ""
+    max_pages: int = Field(default=DEFAULT_VISION_MAX_PAGES, gt=0)
 
 
 class ForensicsConfig(_Section):
@@ -280,6 +282,10 @@ def set_value(cfg: AppConfig, dotted_key: str, value: str) -> AppConfig:
         data["forensics"][section][field] = value
     elif dotted_key == "forensics.enabled":
         data["forensics"]["enabled"] = _parse_bool(dotted_key, value)
+    elif dotted_key == "forensics.vision.max_pages":
+        data["forensics"]["vision"]["max_pages"] = _parse_positive_int(
+            dotted_key, value
+        )
     elif dotted_key == "vision.enabled":
         data["vision"]["enabled"] = _parse_bool(dotted_key, value)
     elif dotted_key == "vision.dpi":

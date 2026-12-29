@@ -404,3 +404,123 @@ def unicode_pdf() -> bytes:
 def broken_pdf() -> bytes:
     """损坏的 PDF 字节（无法解析）。"""
     return b"%PDF-1.4\nthis is not a valid pdf file\n%%EOF\n"
+
+
+def build_raster_image_pdf(
+    *,
+    page_count: int = 1,
+    image_width: int = 120,
+    image_height: int = 90,
+) -> bytes:
+    """构造含图像 XObject 的光栅页 PDF（纯标准库 FlateDecode RGB）。
+
+    每页放置同一张渐变 RGB 图像 XObject（``/Filter /FlateDecode``），
+    页面无文本层与矢量路径，用于光栅候选页判定与渲染测试。
+
+    Args:
+        page_count: 页数（至少 1 页）。
+        image_width: 图像宽度（像素，>0）。
+        image_height: 图像高度（像素，>0）。
+
+    Returns:
+        完整 PDF 文件字节。
+
+    Raises:
+        ValueError: 页数或图像尺寸非正。
+    """
+    import zlib
+
+    if page_count <= 0:
+        raise ValueError("page_count 必须为正")
+    if image_width <= 0 or image_height <= 0:
+        raise ValueError("图像尺寸必须为正")
+    pixels = bytearray()
+    for y in range(image_height):
+        for x in range(image_width):
+            pixels.extend(
+                (
+                    (x * 255) // max(1, image_width - 1),
+                    (y * 255) // max(1, image_height - 1),
+                    ((x + y) * 255) // max(1, image_width + image_height - 2),
+                )
+            )
+    image_data = zlib.compress(bytes(pixels), 6)
+    objects: dict[int, bytes] = {}
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    page_ids: list[int] = []
+    next_id = 3
+    image_id = 3 + 2 * page_count
+    for _ in range(page_count):
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_ids.append(page_id)
+        draw = (
+            f"q {PAGE_WIDTH:g} 0 0 {PAGE_HEIGHT:g} 0 0 cm /Im1 Do Q\n"
+        ).encode("ascii")
+        content = (
+            f"<< /Length {len(draw)} >>\nstream\n".encode("ascii")
+            + draw
+            + b"endstream"
+        )
+        objects[content_id] = content
+        objects[page_id] = (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "
+            + f"{PAGE_WIDTH:g} {PAGE_HEIGHT:g}".encode("ascii")
+            + b"] /Resources << /XObject << /Im1 "
+            + f"{image_id} 0 R >> >> /Contents {content_id} 0 R >>".encode(
+                "ascii"
+            )
+        )
+    objects[image_id] = (
+        b"<< /Type /XObject /Subtype /Image /Width "
+        + str(image_width).encode("ascii")
+        + b" /Height "
+        + str(image_height).encode("ascii")
+        + b" /ColorSpace /DeviceRGB /BitsPerComponent 8 "
+        b"/Filter /FlateDecode /Length "
+        + str(len(image_data)).encode("ascii")
+        + b" >>\nstream\n"
+        + image_data
+        + b"\nendstream"
+    )
+    kids = b" ".join(f"{page_id} 0 R".encode("ascii") for page_id in page_ids)
+    objects[2] = (
+        b"<< /Type /Pages /Kids ["
+        + kids
+        + b"] /Count "
+        + str(page_count).encode("ascii")
+        + b" >>"
+    )
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: dict[int, int] = {}
+    max_id = max(objects)
+    for obj_id in range(1, max_id + 1):
+        offsets[obj_id] = len(out)
+        out.extend(f"{obj_id} 0 obj\n".encode("ascii"))
+        out.extend(objects[obj_id])
+        out.extend(b"\nendobj\n")
+    startxref = len(out)
+    out.extend(f"xref\n0 {max_id + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for obj_id in range(1, max_id + 1):
+        out.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        (
+            f"trailer\n<< /Size {max_id + 1} /Root 1 0 R >>\n"
+            f"startxref\n{startxref}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(out)
+
+
+def raster_image_pdf(page_count: int = 1) -> bytes:
+    """返回含图像 XObject 的单/多页光栅 PDF。
+
+    Args:
+        page_count: 页数。
+
+    Returns:
+        PDF 文件字节。
+    """
+    return build_raster_image_pdf(page_count=page_count)

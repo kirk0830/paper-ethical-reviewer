@@ -191,3 +191,55 @@ class ReplayMatch(BaseModel):
         if len(self.residuals) != self.n:
             raise ValueError("residuals 长度必须等于 n")
         return self
+
+
+class TranscribedSequence(BaseModel):
+    """视觉模型对单张光栅页的数值序列转录结果。
+
+    Attributes:
+        values: 按绘制顺序转录的数值序列（长度上限沿用 ``MAX_POINTS``）。
+        precision: 对打印小数位数的估计（0 至 17 的有限数值）。
+        region: 转录区域的文字描述（图中位置/系列）。
+        axis_hint: 坐标轴或系列提示；无法确定时为 None。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    values: Annotated[list[float], Field(min_length=1, max_length=MAX_POINTS)]
+    precision: float = Field(ge=0, le=17)
+    region: str = Field(max_length=200)
+    axis_hint: str | None = Field(default=None, max_length=200)
+
+    @field_validator("values")
+    @classmethod
+    def _check_values(cls, value: list[float]) -> list[float]:
+        """校验序列中的每个数值均为有限值。
+
+        Args:
+            value: 原始数值列表。
+
+        Returns:
+            校验通过的数值列表。
+
+        Raises:
+            ValueError: 序列含 NaN 或无穷大。
+        """
+        for item in value:
+            _require_finite(item, "values")
+        return value
+
+    @field_validator("precision")
+    @classmethod
+    def _check_precision(cls, value: float) -> float:
+        """校验精度估计为有限数值。
+
+        Args:
+            value: 原始精度估计。
+
+        Returns:
+            原样返回的精度估计。
+
+        Raises:
+            ValueError: 精度为 NaN 或无穷大。
+        """
+        return _require_finite(value, "precision")

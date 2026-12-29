@@ -1,6 +1,6 @@
 # TASK-033: 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-028（stage 编排）、TASK-039（render.py 渲染基础设施复用）；ADR-0011 §4 通道 4/§7（权威）
 - 设计依据：`docs/adr/0011-seed-replay-forensics.md` §4 通道 4、§6 分级、§7 视觉端点可选；`docs/research/seed-replay-forensics.md`
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -36,3 +36,7 @@ ruff/fmt/pytest 全绿（基线 724+新增）；光栅 fixture 端到端 B 级�
 ## 交付报告（≤350 字）
 
 完成事项、文件清单、命令真实数字、投票/封顶/回退实测、假设与待决（候选页判定/精度估计/DPI 来源）、未做项（034 桌面 UI）。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：ruff ✓、fmt 83 files ✓、pytest **760 passed**（724+36 零回归）✓、vision 集成 7 passed ✓；git 范围 vision.py 新增 + schema/stage/config/pipeline/pdf_factory + tests 2 新增 ✓；config [forensics.vision] max_pages=4、enabled=false 默认 ✓。**组长独立探针**：resolve_vision_endpoint 注入 env（PARATERA_MAAS_URL+PAPER_REVIEW_LLM_MODEL）+dummy secret_loader → 正确回退主 LLM 端点/模型 ✓；空 env+无密钥 → None（禁用路径）✓；vision_disabled_limitation 引导文案在位 ✓；vote_transcriptions 三转录（index1 两票 2.0 一票 9.9）→ values=[1,2,3] dropped=0（**多数均值保留语义正确**，全分歧才丢弃，与子代理 1/30 丢弃案例一致）✓；代码审阅解析链逐字段回退（forensics.vision→FORENSICS_VISION env→cfg.llm→LLM env→PARATERA_MAAS_URL；密钥主凭据链）与卡一致 ✓。**采信假设**：候选页=图像 XObject 页排除同页文本表/矢量已锚定页（SI 文档级不排除作对照）；DPI 复用 cfg.vision.dpi；精度取有效转录 precision 最小值；容差 0.5×10⁻precision 下限 1e-9；max_pages 按 PDF 计；披露检测先于 VLM 调用（命中不产生费用）✓ 设计合理。**未做**：034 桌面 UI、真实 API 探测（可选项，全 mock）。提交：<hash 待回填>。

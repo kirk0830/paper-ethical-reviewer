@@ -47,7 +47,20 @@ from paper_ethical_reviewer.forensics.schema import (
 )
 from paper_ethical_reviewer.forensics.scoring import tolerance
 from paper_ethical_reviewer.forensics.seeds import common_seeds
+from paper_ethical_reviewer.forensics.vision import (
+    VOTE_CALLS,
+    RasterPage,
+    RasterPageError,
+    cross_check_sequence,
+    find_image_pages,
+    resolve_vision_endpoint,
+    transcribe_page,
+    vision_disabled_limitation,
+    vote_transcriptions,
+)
+from paper_ethical_reviewer.llm.client import LlmClient
 from paper_ethical_reviewer.llm.schema import Evidence, Issue
+from paper_ethical_reviewer.render import RenderError, render_pdf_pages
 
 DEFAULT_VECTOR_MAX_PAGES = 8
 _AGREEMENT_TOL = 1e-9
@@ -194,6 +207,8 @@ class ForensicsOutcome:
         candidate_count: 收集到的候选数值序列总数。
         match_count: 达到 A/B 级的匹配数（即 issues 数）。
         disclosed_count: 因披露命中被降级的候选序列数。
+        raster_candidate_count: 检出的光栅候选页数（应用 max_pages 后）。
+        raster_transcribed_count: 光栅页经 k=3 投票产出候选序列的页数。
     """
 
     issues: list[Issue] = field(default_factory=list)
@@ -202,6 +217,8 @@ class ForensicsOutcome:
     candidate_count: int = 0
     match_count: int = 0
     disclosed_count: int = 0
+    raster_candidate_count: int = 0
+    raster_transcribed_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -212,7 +229,8 @@ class _Candidate:
         sequence: 候选数值序列（含 document/location 锚点）。
         precision: 打印小数位（取自获取通道元数据）。
         grade_cap: 证据分级上限（双通道部分一致封顶 B）。
-        channel: 来源通道标签（si/pdf-table/pdf-table-dual/vector）。
+        channel: 来源通道标签
+            （si/pdf-table/pdf-table-dual/vector/raster）。
     """
 
     sequence: CandidateSequence
@@ -407,6 +425,263 @@ def _collect_vector_candidates(
                     _Candidate(item.sequence, item.precision, "A", "vector")
                 )
     return candidates
+
+
+def _location_fields(location: str) -> dict[str, str]:
+    """把 ``key=value;...`` 形式的 location 拆成字段字典。
+
+    Args:
+        location: location 锚点字符串。
+
+    Returns:
+        字段名到首次出现值的映射。
+    """
+    fields: dict[str, str] = {}
+    for part in location.split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def _anchored_pages(candidates: list[_Candidate]) -> set[tuple[str, int]]:
+    """收集文本表/矢量通道已取到序列的 ``(文件名, 页码)``。
+
+    Args:
+        candidates: 已收集的候选列表。
+
+    Returns:
+        已覆盖页码的集合。
+    """
+    anchors: set[tuple[str, int]] = set()
+    for candidate in candidates:
+        if candidate.channel not in (
+            "pdf-table",
+            "pdf-table-dual",
+            "vector",
+        ):
+            continue
+        fields = _location_fields(candidate.sequence.location)
+        file_name = fields.get("file")
+        page_raw = fields.get("page")
+        if not file_name or page_raw is None:
+            continue
+        try:
+            page_no = int(page_raw)
+        except ValueError:
+            continue
+        anchors.add((file_name, page_no))
+    return anchors
+
+
+def _find_raster_pages(
+    paper: PaperSpec,
+    existing: list[_Candidate],
+    max_pages: int,
+    limitations: list[str],
+) -> list[RasterPage]:
+    """检出含图像 XObject 且其他通道未取到序列的光栅页。
+
+    Args:
+        paper: 论文规格。
+        existing: 已收集的 SI/文本表/矢量候选。
+        max_pages: 每个 PDF 最多转录的光栅页数（0 表示禁用）。
+        limitations: 检测失败说明追加到此列表（原地写）。
+
+    Returns:
+        光栅候选页列表（每 PDF 上限 max_pages）。
+    """
+    if max_pages <= 0:
+        return []
+    anchored = _anchored_pages(existing)
+    pages: list[RasterPage] = []
+    for doc in paper.documents:
+        try:
+            image_pages = find_image_pages(doc.path)
+        except RasterPageError as exc:
+            limitations.append(
+                f"数值取证：光栅页检测失败 {doc.path.name}：{exc}"
+            )
+            continue
+        picked = 0
+        for page_no in image_pages:
+            if (doc.path.name, page_no) in anchored:
+                continue
+            if picked >= max_pages:
+                break
+            pages.append(RasterPage(doc.path, page_no))
+            picked += 1
+    return pages
+
+
+def _page_counterparts(
+    existing: list[_Candidate],
+    file_name: str,
+    page_no: int,
+) -> list[tuple[list[float], int]]:
+    """返回供光栅跨通道对表的其他通道数值序列。
+
+    对照来源：SI 数据文件候选（文档级，无页码锚点，按数值序列逐条
+    尝试）与同文件同页的文本表/矢量通道候选。
+
+    Args:
+        existing: 已收集的 SI/文本表/矢量候选。
+        file_name: PDF 文件名。
+        page_no: 1 起页码。
+
+    Returns:
+        ``(数值序列, 精度)`` 列表；无对照时为空。
+    """
+    counterparts: list[tuple[list[float], int]] = []
+    for candidate in existing:
+        if candidate.channel == "si":
+            counterparts.append(
+                (candidate.sequence.values, candidate.precision)
+            )
+            continue
+        if candidate.channel not in (
+            "pdf-table",
+            "pdf-table-dual",
+            "vector",
+        ):
+            continue
+        fields = _location_fields(candidate.sequence.location)
+        if fields.get("file") != file_name:
+            continue
+        if fields.get("page") != str(page_no):
+            continue
+        counterparts.append((candidate.sequence.values, candidate.precision))
+    return counterparts
+
+
+def _collect_raster_candidates(
+    raster_pages: list[RasterPage],
+    existing: list[_Candidate],
+    cfg: AppConfig,
+    limitations: list[str],
+    *,
+    vision_client: LlmClient | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[_Candidate], int]:
+    """渲染光栅候选页、k=3 转录投票并与同页通道交叉校验。
+
+    Args:
+        raster_pages: 光栅候选页列表。
+        existing: 已收集的 SI/文本表/矢量候选（用于跨通道对表）。
+        cfg: 应用配置（视觉 DPI/端点/LLM 超时）。
+        limitations: 禁用引导、转录失败与部分投票说明追加到此列表。
+        vision_client: 可注入的 LLM 客户端（测试 mock HTTP 用）；None
+            时按配置解析视觉端点并构造客户端。
+        cancel_event: 取消事件或 None。
+
+    Returns:
+        元组 ``(光栅通道候选列表, 转录成功页数)``。
+    """
+    if not raster_pages:
+        return [], 0
+    client = vision_client
+    if client is None:
+        endpoint = resolve_vision_endpoint(cfg)
+        if endpoint is None:
+            limitations.append(vision_disabled_limitation())
+            return [], 0
+        client = endpoint.build_client(cfg)
+    by_document: dict[Path, list[int]] = {}
+    for page in raster_pages:
+        by_document.setdefault(page.document_path, []).append(page.page_no)
+    dpi = cfg.vision.dpi
+    candidates: list[_Candidate] = []
+    transcribed = 0
+    for document_path, page_numbers in by_document.items():
+        _check_cancel(cancel_event)
+        try:
+            images = render_pdf_pages(
+                document_path,
+                dpi=dpi,
+                pages=sorted(page_numbers),
+            )
+        except (RenderError, OSError, ValueError) as exc:
+            limitations.append(
+                f"数值取证：光栅页渲染失败 {document_path.name}：{exc}"
+            )
+            continue
+        image_by_page = {image.page_no: image for image in images}
+        for page_no in sorted(page_numbers):
+            _check_cancel(cancel_event)
+            image = image_by_page.get(page_no)
+            if image is None:
+                continue
+            valid, errors = transcribe_page(
+                client,
+                image,
+                page_no=page_no,
+                calls=VOTE_CALLS,
+            )
+            if len(valid) < 2:
+                detail = f"（{errors[0]}）" if errors else ""
+                limitations.append(
+                    f"数值取证：光栅页 {document_path.name} 第 {page_no} "
+                    f"页有效转录 {len(valid)}/{VOTE_CALLS} 次，不足 2/3，"
+                    f"未计证据{detail}。"
+                )
+                continue
+            vote = vote_transcriptions(valid, calls=VOTE_CALLS)
+            if not vote.values:
+                limitations.append(
+                    f"数值取证：光栅页 {document_path.name} 第 {page_no} "
+                    "页 k=3 投票无一致数值，未计证据。"
+                )
+                continue
+            if vote.dropped:
+                limitations.append(
+                    f"数值取证：光栅页 {document_path.name} 第 {page_no} "
+                    f"页 k=3 投票丢弃 {vote.dropped}/{vote.total} 点"
+                    f"（{vote.partial_ratio:.0%}），仅保留一致点。"
+                )
+            counterparts = _page_counterparts(
+                existing,
+                document_path.name,
+                page_no,
+            )
+            cross = cross_check_sequence(
+                vote.values,
+                vote.precision,
+                counterparts,
+            )
+            if cross.status == "mismatch":
+                limitations.append(
+                    f"数值取证：光栅页 {document_path.name} 第 {page_no} "
+                    "页转录与同页文本/矢量通道不一致，未计证据。"
+                )
+                continue
+            region = " ".join(valid[0].region.split()) or "figure"
+            region = region.replace(";", ",")[:80]
+            location = (
+                f"file={document_path.name};page={page_no};"
+                f"channel=raster;k={VOTE_CALLS};"
+                f"precision={vote.precision};"
+                f"vote_partial={vote.partial_ratio:.3f};"
+                f"region={region}"
+            )
+            if counterparts:
+                location += f";agreement={cross.status}"
+            sequence = CandidateSequence(
+                values=list(cross.values),
+                document=str(document_path),
+                location=location,
+            )
+            grade_cap = _downgrade_grade(cross.grade_cap, "B")
+            candidates.append(
+                _Candidate(
+                    sequence,
+                    vote.precision,
+                    grade_cap,
+                    "raster",
+                )
+            )
+            transcribed += 1
+    return candidates, transcribed
 
 
 def _downgrade_grade(grade: ReplayGrade, cap: ReplayGrade) -> ReplayGrade:
@@ -692,6 +967,8 @@ def run_forensics_stage(
     local_markdown_by_file: Mapping[str, str] | None = None,
     report_dir: Path | None = None,
     vector_max_pages: int = DEFAULT_VECTOR_MAX_PAGES,
+    vision_client: LlmClient | None = None,
+    vision_max_pages: int | None = None,
     emit: EventEmitter | None = None,
     cancel_event: threading.Event | None = None,
 ) -> ForensicsOutcome:
@@ -709,6 +986,10 @@ def run_forensics_stage(
             与主抽取文本不同时启用双通道对表。
         report_dir: 报告目录 ``reports/<paper-id>/``；None 时不写复现包。
         vector_max_pages: 每个 PDF 矢量层最多扫描页数（0 禁用）。
+        vision_client: 可注入的视觉 LLM 客户端（测试 mock HTTP 用）；
+            None 时按 forensics.vision → 主 LLM 回退链解析端点。
+        vision_max_pages: 每个 PDF 光栅页转录上限覆盖；None 时取
+            ``cfg.forensics.vision.max_pages``。
         emit: 事件发射器或 None。
         cancel_event: 取消事件或 None。
 
@@ -729,21 +1010,43 @@ def run_forensics_stage(
     candidates.extend(
         _collect_vector_candidates(paper, vector_max_pages, limitations)
     )
+    max_raster_pages = (
+        cfg.forensics.vision.max_pages
+        if vision_max_pages is None
+        else vision_max_pages
+    )
+    raster_pages = _find_raster_pages(
+        paper,
+        candidates,
+        max_raster_pages,
+        limitations,
+    )
     combined_markdown = "\n".join(markdown_by_file.values())
     terms = find_disclosure_terms(combined_markdown)
     if terms:
-        if candidates:
+        total = len(candidates) + len(raster_pages)
+        if total:
             limitations.append(
                 "数值取证：正文/图注检测到披露关键词（"
                 + "、".join(terms)
-                + f"），{len(candidates)} 条候选数值序列按"
+                + f"），{total} 条候选数值序列按"
                 "「已披露，不告警」降级，未计入问题。"
             )
         return ForensicsOutcome(
             limitations=limitations,
-            candidate_count=len(candidates),
-            disclosed_count=len(candidates),
+            candidate_count=total,
+            disclosed_count=total,
+            raster_candidate_count=len(raster_pages),
         )
+    raster_candidates, raster_transcribed = _collect_raster_candidates(
+        raster_pages,
+        candidates,
+        cfg,
+        limitations,
+        vision_client=vision_client,
+        cancel_event=cancel_event,
+    )
+    candidates.extend(raster_candidates)
     seeds = common_seeds()[: cfg.forensics.seed_budget]
     issues: list[Issue] = []
     forensics_dir = report_dir / "forensics" if report_dir is not None else None
@@ -791,4 +1094,6 @@ def run_forensics_stage(
         candidate_count=len(candidates),
         match_count=len(issues),
         disclosed_count=0,
+        raster_candidate_count=len(raster_pages),
+        raster_transcribed_count=raster_transcribed,
     )
