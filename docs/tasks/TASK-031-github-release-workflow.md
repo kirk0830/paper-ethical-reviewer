@@ -1,6 +1,6 @@
 # TASK-031: GitHub release workflow（tag v* → windows NSIS 构建 → Releases）
 
-- 状态：Pending（待 TASK-030 验收后派发）
+- 状态：In Progress
 - 依赖：TASK-030（本地已验证的 PyInstaller spec 与 NSIS 构建命令是 workflow 的依据）
 - 设计依据：`docs/adr/0014-release-engineering-about-page.md` §3§5（权威）
 - 工作目录：`E:\paper-ethical-reviewer`

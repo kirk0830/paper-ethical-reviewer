@@ -1,0 +1,66 @@
+# 一键构建 paper-ethical-reviewer 桌面安装包（CLI sidecar + Tauri NSIS）
+# 用法：在仓库根目录或任意位置执行
+#   powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
+# 说明：不运行安装程序；不写入任何密钥。产物位于
+#   desktop\src-tauri\target\release\bundle\nsis\*.exe
+
+$ErrorActionPreference = "Stop"
+
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+
+# 1. 桌面工具链环境（TASK-010 安装在仓库 .toolchains/）
+$env:RUSTUP_HOME = Join-Path $Root ".toolchains\rustup"
+$env:CARGO_HOME = Join-Path $Root ".toolchains\cargo"
+$NodeDir = Get-ChildItem -Path (Join-Path $Root ".toolchains\node") `
+    -Directory -Filter "node-v*-win-x64" -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $NodeDir) {
+    throw "未找到 .toolchains/node/node-v*-win-x64，请先按 docs/guide/build.md 安装工具链"
+}
+$CargoBin = Join-Path $env:CARGO_HOME "bin"
+$env:PATH = "$($NodeDir.FullName);$CargoBin;$env:PATH"
+Write-Host "Node: $($NodeDir.FullName)"
+Write-Host "CARGO_HOME: $env:CARGO_HOME"
+
+# 2. 同步 pixi 环境（含 PyInstaller）
+pixi install
+if ($LASTEXITCODE -ne 0) { throw "pixi install 失败" }
+
+# 3. PyInstaller 打包 CLI 为单文件 exe
+Remove-Item -Force -ErrorAction SilentlyContinue `
+    (Join-Path $Root "dist\paper-review.exe")
+pixi run pyinstaller scripts/paper-review.spec --noconfirm `
+    --distpath dist --workpath scratch/pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller 构建失败" }
+
+$CliExe = Join-Path $Root "dist\paper-review.exe"
+if (-not (Test-Path $CliExe)) { throw "未找到 $CliExe" }
+Write-Host "CLI exe: $CliExe"
+
+# 4. 放置 sidecar（Tauri 按 target triple 命名，安装后剥离为 paper-review.exe）
+$BinariesDir = Join-Path $Root "desktop\src-tauri\binaries"
+New-Item -ItemType Directory -Force -Path $BinariesDir | Out-Null
+$Sidecar = Join-Path $BinariesDir `
+    "paper-review-x86_64-pc-windows-msvc.exe"
+Copy-Item -Force $CliExe $Sidecar
+Write-Host "Sidecar: $Sidecar"
+
+# 5. 前端依赖与 Tauri NSIS 构建
+Set-Location (Join-Path $Root "desktop")
+$LockFile = Join-Path (Get-Location) "package-lock.json"
+if (Test-Path $LockFile) {
+    npm ci
+} else {
+    npm install
+}
+if ($LASTEXITCODE -ne 0) { throw "npm 依赖安装失败" }
+npm run tauri build
+if ($LASTEXITCODE -ne 0) { throw "Tauri 构建失败" }
+
+# 6. 输出 NSIS 安装包路径
+$NsisDir = Join-Path $Root "desktop\src-tauri\target\release\bundle\nsis"
+Get-ChildItem -Path $NsisDir -Filter "*.exe" | ForEach-Object {
+    Write-Host "NSIS 安装包: $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)"
+}
+Set-Location $Root

@@ -182,7 +182,7 @@ E:\paper-ethical-reviewer\
 
 ## 10. 桌面壳（后期，已定 Tauri 2 + sidecar）
 
-- Python CLI 用 PyInstaller onedir 打成 `paper-review.exe`，按 target triple 重命名挂 `bundle.externalBin`；壳 spawn `paper-review review ... --events -`。
+- Python CLI 用 PyInstaller **onefile** 打成 `paper-review.exe`（ADR-0014 工程裁定：externalBin 只挂单文件；onedir 须整目录作 resources 并扩展 find_cli，为备选），按 target triple 重命名挂 `bundle.externalBin`；壳 spawn `paper-review review ... --events -`。
 - 已知坑与对策：capabilities 里声明 shell 权限且参数按数组传；`--noconsole` / `CREATE_NO_WINDOW` 防黑框；取消用 `taskkill /T /F` 杀进程树；`PYTHONUTF8=1`。
 - 设置页通过 `config set` / `config set-key --stdin` 写配置与凭据管理器，不在前端重复实现。
 - **最终实现方案（ADR-0006）**：Rust 后端用 `std::process::Command` 直接 spawn CLI；「设置」为按钮弹出的模态页，字段含 Base URL、API Key、支持模型列表、reasoning effort 支持档位（`low/medium/high/xhigh/max` 多选）与本次档位；设置加密保存在 `%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI，缺失时启动创建）；点击「解析」/「审查」时把当前设置以环境变量 `PAPER_REVIEW_LLM_BASE_URL / PAPER_REVIEW_LLM_API_KEY / PAPER_REVIEW_LLM_MODEL / PAPER_REVIEW_LLM_REASONING_EFFORT` 注入 CLI 子进程；CLI 优先级：命令行参数 > `PAPER_REVIEW_LLM_*` > config.toml / 凭据管理器 / 服务商环境变量（§7）。

@@ -17,6 +17,9 @@ pytest = "*"
 pytest-cov = "*"
 ruff = "*"
 
+[feature.dev.pypi-dependencies]
+pyinstaller = "*"
+
 [environments]
 default = { features = ["dev"] }
 

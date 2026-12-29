@@ -1,6 +1,6 @@
 # TASK-030: 发布基础——PolyForm Noncommercial 许可 + README + PyInstaller sidecar 打包 + 构建脚本/build.md
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-012（桌面壳已就绪）；与 TASK-029 并行（文件不相交，见禁区）
 - 设计依据：`docs/adr/0014-release-engineering-about-page.md` §1§2§5（权威）；design.md §10；用户确认：许可证 PolyForm Noncommercial 1.0.0、分发形态为桌面安装包 exe（Tauri NSIS 含 CLI sidecar）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -75,3 +75,7 @@ LICENSE 为 PolyForm Noncommercial 1.0.0 官方全文 + 版权行；pyproject li
 ## 交付报告（≤400 字）
 
 完成事项、文件清单、命令真实数字（pytest 数、exe 体积、NSIS 体积）、假设与待决（onefile/onedir 裁定、license 字段形式、targets 收窄）、未做项（workflow 031、关于页 032、不 push、不装机）。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长复核：git 范围与卡一致（LICENSE/README/pyproject/pixi.toml+lock/.gitignore/scripts×3/docs/guide/build.md/tauri.conf，未碰 desktop/src）✓；LICENSE 为 PolyForm Noncommercial 1.0.0 官方全文（15 个条款节，末节 Use 定义完整）+ Required Notice © 2026 kirk0830 ✓；pyproject SPDX `license = "PolyForm-Noncommercial-1.0.0"` + license-files ✓；tauri.conf targets=["nsis"] + externalBin=["binaries/paper-review"] ✓；binaries/ 已 gitignore ✓。**独立复跑**：ruff check ✓、fmt 77 files ✓、pytest **638 passed** ✓；exe 三项离线冒烟：--help ✓、config show ✓（无敏感值）、extract scratch/smoke/synth.pdf → backend=pypdfium2/pages=1/quality_ok=true ✓（pdfium dll 打包正确；ctrl.pdf 无文本层离线失败属预期行为）。**产物**：dist/paper-review.exe 39,821,969 B；sidecar paper-review-x86_64-pc-windows-msvc.exe 同体积落 binaries/ 与 target/release/ ✓；NSIS `paper-ethical-reviewer_0.1.0_x64-setup.exe` **40,872,882 B** 存在 ✓；未运行安装程序 ✓。**采信假设**：onefile（externalBin 单文件约束，启动解压代价已录 build.md §4）；SPDX 字符串（hatchling PEP 639 验证生效）；targets 收窄 nsis；NSIS 工具首次 GitHub 下载超时→代理+%LOCALAPPDATA%\tauri 缓存重试成功（build.md 排障表已录，031 CI 参考）。**备注**：本安装包前端为 032 合入前状态（打包机制验证为目的，正式 release 构建将含关于页）；docs/guide/README.md 与 design.md §10 遗留 onedir 表述已由组长修正（ADR-0014 裁定为准）。提交：<hash 待回填>。
