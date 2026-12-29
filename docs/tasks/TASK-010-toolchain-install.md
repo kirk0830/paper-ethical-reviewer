@@ -1,6 +1,6 @@
 # TASK-010: 安装桌面壳工具链到项目 `.toolchains/`（E 盘）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：无
 - 设计依据：ADR-0006；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`（Windows，bash shell；当前非管理员）
@@ -47,4 +47,12 @@
 
 ## 验收记录
 
-（待填）
+- [2026-12-29] 验收：通过。组长复跑确认：Node v22.24.0 / npm 10.9.9（`.toolchains/node/node-v22.24.0-win-x64`）、cargo 1.101.0 / rustc 1.101.0（host `x86_64-pc-windows-msvc`，`.toolchains/cargo/bin`）、VS Build Tools 2022 17.14.47（MSVC 14.44.35207，`cl.exe` / `link.exe` 在 `.toolchains/vs_buildtools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/`）；`scratch/hello_rs/hello.exe` 运行输出 `hello`，链接器实测通过；工具链体积约 4.1 GB 均在 E 盘 `.toolchains/`；C 盘因 Windows SDK / Package Cache 等系统组件不可避免占用约 5 GB（已如实报告）；UAC 过程正常，`git status` 干净。
+
+后续任务环境导出：
+
+```bash
+export RUSTUP_HOME='E:\paper-ethical-reviewer\.toolchains\rustup'
+export CARGO_HOME='E:\paper-ethical-reviewer\.toolchains\cargo'
+export PATH="/e/paper-ethical-reviewer/.toolchains/node/node-v22.24.0-win-x64:/e/paper-ethical-reviewer/.toolchains/cargo/bin:$PATH"
+```
