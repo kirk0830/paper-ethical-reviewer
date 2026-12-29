@@ -66,6 +66,9 @@
             <p id="path-hint" class="hint">
               平铺文件夹视为一篇论文；含子文件夹时每个子目录为一篇（批处理）。
             </p>
+            <p class="hint input-note">
+              注意：当前版本（v0.1.0）仅支持 PDF 文件。如果 SI 格式为 Microsoft Word 文档等，请手动转化为 PDF 文件再使用。
+            </p>
           </section>
 
           <section class="card" aria-labelledby="model-params-title">
@@ -642,12 +645,12 @@
               </p>
               <ol>
                 <li>
-                  以 DeepSeek 为例：打开 DeepSeek 开放平台控制台，注册并登录后在
+                  以 DeepSeek 为例：打开 DeepSeek 开放平台控制台（例如Deepseek：<span class="tutorial-url">https://platform.deepseek.com/</span>），注册并登录后在
                   API Key 页面创建密钥并复制。
                 </li>
                 <li>
                   在设置页「服务连接」的 Base URL 中填入 OpenAI
-                  兼容接口地址（以服务商控制台文档为准，通常以 /v1 结尾）。
+                  兼容接口地址（例如Deepseek：<span class="tutorial-url">https://api.deepseek.com</span>，以服务商控制台文档为准）。
                 </li>
                 <li>将复制的 API Key 粘贴到「API Key」输入框。</li>
                 <li>
@@ -681,7 +684,7 @@
               </p>
               <ol>
                 <li>
-                  访问 PaddleOCR 官网或百度 AI Studio 注册并登录。
+                  访问 PaddleOCR 官网或百度 AI Studio（<span class="tutorial-url">https://aistudio.baidu.com/paddleocr</span>）注册并登录。
                 </li>
                 <li>在控制台创建 API Key 并复制。</li>
                 <li>
@@ -717,7 +720,9 @@
                 每日约 1,000 页高优先级免费额度（额度以官方页面为准）。
               </p>
               <ol>
-                <li>访问 mineru.net 注册并登录。</li>
+                <li>
+                  访问 mineru.net（<span class="tutorial-url">https://mineru.net/OpenSourceTools/Extractor</span>）注册并登录。
+                </li>
                 <li>进入「API 管理」创建 Token 并复制。</li>
                 <li>
                   在设置页「OCR 文本化」中把主供应商（或备用供应商）选为

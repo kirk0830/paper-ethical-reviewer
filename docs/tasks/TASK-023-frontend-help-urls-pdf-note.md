@@ -1,6 +1,6 @@
 # TASK-023: 前端——教程面板补充配置网址 + 论文输入卡 PDF-only 提示
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-020（当前前端基线）；与 TASK-022（src/forensics）文件不相交，用户授权并行
 - 设计依据：ADR-0007 视觉令牌；ADR-0009 教程三 tab；用户提供的网址（权威，照插）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -63,4 +63,4 @@ build/cargo/fmt ✓；四个网址准确插入对应 tab（DeepSeek 两处为「
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长复跑：`npm run build` ✓（index 30.38 kB / CSS 26.62 kB / JS 140.30 kB）、`cargo test` 40 passed ✓、`cargo fmt --check` ✓；dist/index.html 含四网址各 1 次、「例如Deepseek」2 次、v0.1.0 1 次，无 mock 残留。代码审阅：LLM tab 第1步 platform.deepseek.com、第2步 api.deepseek.com 均为「（例如Deepseek：URL）」格式且「通常以 /v1 结尾」已改「以服务商控制台文档为准」；PaddleOCR tab aistudio.baidu.com/paddleocr、MinerU tab mineru.net/OpenSourceTools/Extractor 准确；网址 `<span class="tutorial-url">` 纯文本（等宽+user-select:all+次要色，无外链跳转，零网络）；PDF-only 提示位于论文输入卡内 #path-hint 之后、</section> 之前，文案照用户给定，`.input-note` 用 --warning 左竖线+--warning-bg 淡底克制呈现。git 改动仅 desktop/index.html + style.css（023 范围）。**未验证项**：真实 Tauri 窗口与点击级（tab 切换/单击全选/窄屏/深色观感），由用户运行确认。提交：本次 feat commit。
