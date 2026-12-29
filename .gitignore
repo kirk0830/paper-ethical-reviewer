@@ -1,5 +1,6 @@
-# Python / pixi
+# Python / pixi / 工具链
 .pixi/
+.toolchains/
 __pycache__/
 *.py[cod]
 *.egg-info/
