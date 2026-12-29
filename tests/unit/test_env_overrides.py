@@ -11,8 +11,19 @@ from paper_ethical_reviewer.env_overrides import (
     ENV_LLM_CONTEXT_WINDOW,
     ENV_LLM_MODEL,
     ENV_LLM_REASONING_EFFORT,
+    ENV_OCR_CLOUD_PROVIDER,
+    ENV_OCR_FALLBACK_PROVIDER,
+    ENV_OCR_MINERU_TOKEN,
+    ENV_OCR_MODE,
+    ENV_OCR_PADDLEOCR_API_KEY,
+    ENV_OCR_PADDLEOCR_MODEL,
+    ENV_OCR_PADDLEOCR_URL,
     apply_env_overrides,
     llm_api_key_from_env,
+    ocr_mineru_token_from_env,
+    ocr_paddleocr_api_key_from_env,
+    ocr_paddleocr_model_from_env,
+    ocr_paddleocr_url_from_env,
 )
 
 
@@ -191,3 +202,131 @@ def test_apply_env_overrides_context_window_with_other_fields() -> None:
     assert updated.llm.model == "env-model"
     assert updated.llm.reasoning_effort == "high"
     assert updated.llm.context_window == 200000
+
+
+def _ocr_cfg() -> AppConfig:
+    """构造带初始 OCR 取值的配置。"""
+    return AppConfig(
+        ocr={
+            "mode": "local",
+            "cloud_provider": "paddleocr",
+            "fallback_provider": "mineru",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("env_name", "field", "value"),
+    [
+        (ENV_OCR_MODE, "mode", "always"),
+        (ENV_OCR_CLOUD_PROVIDER, "cloud_provider", "mineru"),
+        (ENV_OCR_FALLBACK_PROVIDER, "fallback_provider", "paddleocr"),
+    ],
+)
+def test_apply_env_overrides_ocr_each_field(
+    env_name: str,
+    field: str,
+    value: str,
+) -> None:
+    """OCR 模式/主备字段分别可被对应环境变量覆盖。"""
+    cfg = _ocr_cfg()
+    updated = apply_env_overrides(cfg, {env_name: value})
+    assert getattr(updated.ocr, field) == value
+    assert cfg.ocr.mode == "local"
+    assert cfg.ocr.cloud_provider == "paddleocr"
+    assert cfg.ocr.fallback_provider == "mineru"
+
+
+def test_apply_env_overrides_ocr_fallback_none_disables() -> None:
+    """Fallback 环境变量为 none 时禁用降级（空串）。"""
+    updated = apply_env_overrides(
+        _ocr_cfg(),
+        {ENV_OCR_FALLBACK_PROVIDER: " none "},
+    )
+    assert updated.ocr.fallback_provider == ""
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t\n"])
+def test_apply_env_overrides_ocr_blank_ignored(raw: str) -> None:
+    """OCR 环境变量为空或纯空白时保留原值。"""
+    cfg = _ocr_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_OCR_MODE: raw,
+            ENV_OCR_CLOUD_PROVIDER: raw,
+            ENV_OCR_FALLBACK_PROVIDER: raw,
+        },
+    )
+    assert updated.ocr.mode == cfg.ocr.mode
+    assert updated.ocr.cloud_provider == cfg.ocr.cloud_provider
+    assert updated.ocr.fallback_provider == cfg.ocr.fallback_provider
+
+
+@pytest.mark.parametrize("raw", ["bogus", "AUTO", "cloud"])
+def test_apply_env_overrides_ocr_invalid_ignored(raw: str) -> None:
+    """非法 mode/provider 忽略并保留原值（不抛错）。"""
+    cfg = _ocr_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_OCR_MODE: raw,
+            ENV_OCR_CLOUD_PROVIDER: raw,
+            ENV_OCR_FALLBACK_PROVIDER: raw,
+        },
+    )
+    assert updated.ocr.mode == "local"
+    assert updated.ocr.cloud_provider == "paddleocr"
+    assert updated.ocr.fallback_provider == "mineru"
+
+
+def test_apply_env_overrides_ocr_with_llm_fields() -> None:
+    """LLM 与 OCR 覆盖可同时生效，凭据由独立函数读取。"""
+    updated = apply_env_overrides(
+        _ocr_cfg(),
+        {
+            ENV_LLM_MODEL: "env-model",
+            ENV_OCR_MODE: "always",
+            ENV_OCR_CLOUD_PROVIDER: "mineru",
+            ENV_OCR_FALLBACK_PROVIDER: "none",
+            ENV_OCR_MINERU_TOKEN: " tok-env ",
+            ENV_OCR_PADDLEOCR_API_KEY: " key-env ",
+            ENV_OCR_PADDLEOCR_URL: " https://example.invalid/jobs ",
+            ENV_OCR_PADDLEOCR_MODEL: " ocr-model-env ",
+        },
+    )
+    assert updated.llm.model == "env-model"
+    assert updated.ocr.mode == "always"
+    assert updated.ocr.cloud_provider == "mineru"
+    assert updated.ocr.fallback_provider == ""
+
+
+def test_ocr_credential_and_setting_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OCR 凭据与地址/模型辅助函数去空白，空值返回 None。"""
+    env = {
+        ENV_OCR_MINERU_TOKEN: " tok ",
+        ENV_OCR_PADDLEOCR_API_KEY: " key ",
+        ENV_OCR_PADDLEOCR_URL: " https://example.invalid/jobs ",
+        ENV_OCR_PADDLEOCR_MODEL: " model-x ",
+    }
+    assert ocr_mineru_token_from_env(env) == "tok"
+    assert ocr_paddleocr_api_key_from_env(env) == "key"
+    assert ocr_paddleocr_url_from_env(env) == "https://example.invalid/jobs"
+    assert ocr_paddleocr_model_from_env(env) == "model-x"
+
+    blank = {name: "  " for name in env}
+    assert ocr_mineru_token_from_env(blank) is None
+    assert ocr_paddleocr_api_key_from_env(blank) is None
+    assert ocr_paddleocr_url_from_env(blank) is None
+    assert ocr_paddleocr_model_from_env(blank) is None
+
+    monkeypatch.setenv(ENV_OCR_MINERU_TOKEN, " os-tok ")
+    monkeypatch.setenv(ENV_OCR_PADDLEOCR_API_KEY, "os-key")
+    monkeypatch.setenv(ENV_OCR_PADDLEOCR_URL, "https://os.example/jobs")
+    monkeypatch.setenv(ENV_OCR_PADDLEOCR_MODEL, "os-model")
+    assert ocr_mineru_token_from_env() == "os-tok"
+    assert ocr_paddleocr_api_key_from_env() == "os-key"
+    assert ocr_paddleocr_url_from_env() == "https://os.example/jobs"
+    assert ocr_paddleocr_model_from_env() == "os-model"

@@ -103,6 +103,19 @@ pixi run paper-review config set-key ocr.paddleocr.api_key
 | `PAPER_REVIEW_LLM_MODEL` | `llm.model` | 空串或纯空白不生效 |
 | `PAPER_REVIEW_LLM_REASONING_EFFORT` | `llm.reasoning_effort` | 空串或纯空白不生效 |
 | `PAPER_REVIEW_LLM_CONTEXT_WINDOW` | `llm.context_window` | 正整数 token 数；影响单次调用与 map-reduce 分段判定（`total <= context_window`）；空串、纯空白、非法整数或非正数不生效（不报错） |
+| `PAPER_REVIEW_OCR_MODE` | `ocr.mode` | `auto` / `always` / `local`；非法值忽略并保留原值 |
+| `PAPER_REVIEW_OCR_CLOUD_PROVIDER` | `ocr.cloud_provider` | `mineru` / `paddleocr`；非法值忽略并保留原值 |
+| `PAPER_REVIEW_OCR_FALLBACK_PROVIDER` | `ocr.fallback_provider` | `mineru` / `paddleocr`；值 `none` 表示禁用降级（置为空串）；非法值忽略并保留原值 |
+| `PAPER_REVIEW_OCR_MINERU_TOKEN` | MinerU token | 凭据覆盖；优先于凭据管理器与服务商环境变量；不写入文件/日志 |
+| `PAPER_REVIEW_OCR_PADDLEOCR_API_KEY` | PaddleOCR API Key | 凭据覆盖；优先于凭据管理器与服务商环境变量；不写入文件/日志 |
+| `PAPER_REVIEW_OCR_PADDLEOCR_URL` | PaddleOCR job 地址 | 优先于 `PADDLE_OCR_URL` 与内置默认地址；空串不生效 |
+| `PAPER_REVIEW_OCR_PADDLEOCR_MODEL` | PaddleOCR 模型名 | 优先于 `PADDLE_OCR_MODEL` 与内置默认模型；空串不生效 |
+
+OCR 环境变量同样仅非空生效（空串或纯空白保留原值），`review` 与 `extract` 均会读取。OCR 侧优先级（高 → 低）：
+
+1. **命令行参数**：`review` / `extract` 的 `--ocr`；
+2. **`PAPER_REVIEW_OCR_*` 会话环境变量**：上表七个变量（凭据与地址/模型覆盖）；
+3. **config.toml / 系统凭据管理器 / 服务商环境变量**：配置文件取值、凭据管理器中的 `ocr.mineru.token` / `ocr.paddleocr.api_key`、以及兜底环境变量（`MINERU_API_TOKEN`、`MINERU_API_KEY`、`PADDLEOCR_API_KEY`、`PADDLE_OCR_API`、`PADDLE_OCR_URL`、`PADDLE_OCR_MODEL`）。
 
 完整优先级（高 → 低）：
 
@@ -127,6 +140,26 @@ pixi run paper-review config test
 ```
 
 发送一次最小 chat 请求验证 LLM 连通与鉴权。成功打印模型与 token usage 并退出 0；缺少 `base_url`/`model` 或 LLM 密钥退出 2；请求失败（网络、鉴权等）退出 1。
+
+### 2.5 可移植证书：导出与检查（`cert`）
+
+`paper-review cert` 用于把桌面壳当前保存的 LLM + OCR 全量配置（含密钥）打包为一个可跨机器解密的 `.cert` 文件，便于随安装包分发给组内同事；桌面壳后续提供「导入证书」入口。
+
+```bash
+# 导出：默认读取桌面设置 %APPDATA%\paper-ethical-reviewer\settings.dat
+pixi run paper-review cert export --out my-config.cert
+
+# 指定其它设置文件路径
+pixi run paper-review cert export --out my-config.cert --settings D:\path\settings.dat
+
+# 检查：解密并打印脱敏结构（api_key/token 显示为 ***，不打印真值）
+pixi run paper-review cert inspect --file my-config.cert
+```
+
+- `cert export`：读取并解密桌面设置（Windows DPAPI，只读不写）→ 组装 `schema=1` 载荷（`llm` 与 `ocr` 全量，缺失 OCR 字段用默认 `auto`/`mineru`/`paddleocr`/空凭据）→ AES-256-GCM 加密 → 原子写出 `--out`；成功打印路径与脱敏摘要；设置文件缺失或解密失败退出 2。
+- `cert inspect`：校验格式并解密后打印脱敏 JSON（所有 `api_key`/`token` 字段显示为 `***` 或空串）；文件不存在、magic 不符、被截断/篡改或载荷非法退出 2。
+- 二进制格式（与桌面壳 Rust 侧互通）：`magic(8B = "PERCERT\x01") || nonce(12B 随机) || ciphertext||tag(16B)`；AES-256-GCM，AAD = magic；密钥为 `SHA-256(b"paper-ethical-reviewer-cert-v1")` 的 32 字节摘要；明文为 UTF-8 JSON，`schema=1`，包含 `llm{base_url,api_key,models,selected_model,selected_effort,selected_context_window}` 与 `ocr{mode,cloud_provider,fallback_provider,mineru{token},paddleocr{api_key,url,model}}`。
+- **提醒**：证书内含 LLM 与 OCR 密钥（仅为内嵌密钥的混淆性加密，防随意直读，非强对抗保护）。请只通过可信渠道发给需要的同事，**切勿外传**，不要上传网盘、公开仓库或聊天群；一旦外泄，请立即到服务商控制台吊销并更换密钥后重新导出。
 
 ## 3. 审查论文：`review`
 

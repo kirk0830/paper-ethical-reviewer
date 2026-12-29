@@ -15,6 +15,7 @@ dependencies = [
     "platformdirs",
     "keyring",
     "tomli-w",
+    "cryptography",
 ]
 
 [project.scripts]

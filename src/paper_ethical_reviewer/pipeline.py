@@ -16,7 +16,13 @@ from paper_ethical_reviewer.discover import (
     PaperSpec,
     discover_papers,
 )
-from paper_ethical_reviewer.env_overrides import llm_api_key_from_env
+from paper_ethical_reviewer.env_overrides import (
+    llm_api_key_from_env,
+    ocr_mineru_token_from_env,
+    ocr_paddleocr_api_key_from_env,
+    ocr_paddleocr_model_from_env,
+    ocr_paddleocr_url_from_env,
+)
 from paper_ethical_reviewer.events import EventEmitter
 from paper_ethical_reviewer.extract.base import Extractor
 from paper_ethical_reviewer.extract.cache import ExtractCache
@@ -187,19 +193,30 @@ def build_llm_client(
 def build_cloud_extractors(cfg: AppConfig) -> dict[str, Extractor]:
     """按可用凭据构造云端 OCR 抽取器映射。
 
+    凭据与 PaddleOCR 地址/模型优先读取会话环境变量覆盖
+    （``PAPER_REVIEW_OCR_*``），缺失时回退到凭据管理器与服务商环境变量。
+
     Args:
         cfg: 应用配置（当前未使用，保留扩展位置）。
 
     Returns:
-        后端名到抽取器的映射；缺少 token 的后端不创建。
+        后端名到抽取器的映射；缺少凭据的后端不创建。
     """
     extractors: dict[str, Extractor] = {}
-    mineru_token = _safe_secret("ocr.mineru.token")
+    mineru_token = ocr_mineru_token_from_env() or _safe_secret(
+        "ocr.mineru.token"
+    )
     if mineru_token:
         extractors["mineru"] = MinerUApiExtractor(mineru_token)
-    paddle_key = _safe_secret("ocr.paddleocr.api_key")
+    paddle_key = ocr_paddleocr_api_key_from_env() or _safe_secret(
+        "ocr.paddleocr.api_key"
+    )
     if paddle_key:
-        extractors["paddleocr"] = PaddleOcrApiExtractor(paddle_key)
+        extractors["paddleocr"] = PaddleOcrApiExtractor(
+            paddle_key,
+            job_url=ocr_paddleocr_url_from_env(),
+            model=ocr_paddleocr_model_from_env(),
+        )
     return extractors
 
 

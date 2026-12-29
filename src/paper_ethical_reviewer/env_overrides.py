@@ -13,11 +13,23 @@ ENV_LLM_MODEL = "PAPER_REVIEW_LLM_MODEL"
 ENV_LLM_REASONING_EFFORT = "PAPER_REVIEW_LLM_REASONING_EFFORT"
 ENV_LLM_CONTEXT_WINDOW = "PAPER_REVIEW_LLM_CONTEXT_WINDOW"
 
+ENV_OCR_MODE = "PAPER_REVIEW_OCR_MODE"
+ENV_OCR_CLOUD_PROVIDER = "PAPER_REVIEW_OCR_CLOUD_PROVIDER"
+ENV_OCR_FALLBACK_PROVIDER = "PAPER_REVIEW_OCR_FALLBACK_PROVIDER"
+ENV_OCR_MINERU_TOKEN = "PAPER_REVIEW_OCR_MINERU_TOKEN"
+ENV_OCR_PADDLEOCR_API_KEY = "PAPER_REVIEW_OCR_PADDLEOCR_API_KEY"
+ENV_OCR_PADDLEOCR_URL = "PAPER_REVIEW_OCR_PADDLEOCR_URL"
+ENV_OCR_PADDLEOCR_MODEL = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL"
+
 _LLM_ENV_FIELDS: tuple[tuple[str, str], ...] = (
     ("base_url", ENV_LLM_BASE_URL),
     ("model", ENV_LLM_MODEL),
     ("reasoning_effort", ENV_LLM_REASONING_EFFORT),
 )
+_OCR_MODES = frozenset({"auto", "always", "local"})
+_CLOUD_PROVIDERS = frozenset({"mineru", "paddleocr"})
+_FALLBACK_PROVIDERS = frozenset({"mineru", "paddleocr"})
+_FALLBACK_DISABLED = "none"
 
 
 def _non_empty(env: Mapping[str, str], name: str) -> str | None:
@@ -77,7 +89,31 @@ def apply_env_overrides(
     context_window = _positive_int(source, ENV_LLM_CONTEXT_WINDOW)
     if context_window is not None:
         data["llm"]["context_window"] = context_window
+    _apply_ocr_overrides(data["ocr"], source)
     return AppConfig.model_validate(data)
+
+
+def _apply_ocr_overrides(
+    ocr: dict[str, object],
+    env: Mapping[str, str],
+) -> None:
+    """将 OCR 会话环境变量写入配置字典（就地修改）。
+
+    Args:
+        ocr: ``AppConfig.ocr`` 对应的配置字典。
+        env: 环境变量映射。
+    """
+    mode = _non_empty(env, ENV_OCR_MODE)
+    if mode in _OCR_MODES:
+        ocr["mode"] = mode
+    provider = _non_empty(env, ENV_OCR_CLOUD_PROVIDER)
+    if provider in _CLOUD_PROVIDERS:
+        ocr["cloud_provider"] = provider
+    fallback = _non_empty(env, ENV_OCR_FALLBACK_PROVIDER)
+    if fallback == _FALLBACK_DISABLED:
+        ocr["fallback_provider"] = ""
+    elif fallback in _FALLBACK_PROVIDERS:
+        ocr["fallback_provider"] = fallback
 
 
 def llm_api_key_from_env(env: Mapping[str, str] | None = None) -> str | None:
@@ -91,3 +127,63 @@ def llm_api_key_from_env(env: Mapping[str, str] | None = None) -> str | None:
     """
     source = os.environ if env is None else env
     return _non_empty(source, ENV_LLM_API_KEY)
+
+
+def ocr_mineru_token_from_env(
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """读取会话环境变量中的 OCR MinerU token。
+
+    Args:
+        env: 环境变量映射；None 时读取 ``os.environ``。
+
+    Returns:
+        去空白后的非空 token；缺失、空串或纯空白时为 None。
+    """
+    source = os.environ if env is None else env
+    return _non_empty(source, ENV_OCR_MINERU_TOKEN)
+
+
+def ocr_paddleocr_api_key_from_env(
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """读取会话环境变量中的 OCR PaddleOCR API Key。
+
+    Args:
+        env: 环境变量映射；None 时读取 ``os.environ``。
+
+    Returns:
+        去空白后的非空 API Key；缺失、空串或纯空白时为 None。
+    """
+    source = os.environ if env is None else env
+    return _non_empty(source, ENV_OCR_PADDLEOCR_API_KEY)
+
+
+def ocr_paddleocr_url_from_env(
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """读取会话环境变量中的 OCR PaddleOCR 地址覆盖。
+
+    Args:
+        env: 环境变量映射；None 时读取 ``os.environ``。
+
+    Returns:
+        去空白后的非空地址；缺失、空串或纯空白时为 None。
+    """
+    source = os.environ if env is None else env
+    return _non_empty(source, ENV_OCR_PADDLEOCR_URL)
+
+
+def ocr_paddleocr_model_from_env(
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """读取会话环境变量中的 OCR PaddleOCR 模型覆盖。
+
+    Args:
+        env: 环境变量映射；None 时读取 ``os.environ``。
+
+    Returns:
+        去空白后的非空模型名；缺失、空串或纯空白时为 None。
+    """
+    source = os.environ if env is None else env
+    return _non_empty(source, ENV_OCR_PADDLEOCR_MODEL)

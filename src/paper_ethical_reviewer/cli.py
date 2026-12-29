@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -11,6 +12,14 @@ import tomli_w
 import typer
 
 from paper_ethical_reviewer import __version__
+from paper_ethical_reviewer.certificate import (
+    CertificateError,
+    build_payload,
+    decrypt_payload,
+    encrypt_payload,
+    masked_payload,
+    read_desktop_settings,
+)
 from paper_ethical_reviewer.config import (
     ConfigError,
     default_config_path,
@@ -46,7 +55,12 @@ from paper_ethical_reviewer.pipeline import (
 
 app = typer.Typer(add_completion=False, help="学术论文伦理审查工具。")
 config_app = typer.Typer(add_completion=False, help="查看与修改配置及密钥。")
+cert_app = typer.Typer(
+    add_completion=False,
+    help="导出与检查可移植证书（含 LLM 与 OCR 配置）。",
+)
 app.add_typer(config_app, name="config")
+app.add_typer(cert_app, name="cert")
 
 ConfigOption = Annotated[
     Path | None,
@@ -370,7 +384,7 @@ def extract(
 ) -> None:
     """调试：对单个 PDF 运行文本抽取并输出 Markdown。"""
     try:
-        cfg = load_config(config)
+        cfg = apply_env_overrides(load_config(config))
     except ConfigError as exc:
         _exit_with_error(str(exc))
     if not pdf.is_file() or pdf.suffix.lower() != ".pdf":
@@ -438,6 +452,79 @@ def config_test(config: ConfigOption = None) -> None:
         "usage: "
         f"prompt_tokens={response.usage.prompt_tokens}, "
         f"completion_tokens={response.usage.completion_tokens}"
+    )
+
+
+def _write_atomic_bytes(path: Path, data: bytes) -> None:
+    """以同目录临时文件 + 替换的方式原子写出字节。
+
+    Args:
+        path: 目标文件路径。
+        data: 待写入字节。
+
+    Raises:
+        OSError: 创建目录、写入临时文件或替换失败。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+@cert_app.command("export")
+def cert_export(
+    out: Annotated[
+        Path, typer.Option("--out", help="证书输出文件路径（.cert）。")
+    ],
+    settings: Annotated[
+        Path | None,
+        typer.Option(
+            "--settings",
+            help=(
+                "桌面设置文件路径；默认 "
+                "%APPDATA%\\paper-ethical-reviewer\\settings.dat。"
+            ),
+        ),
+    ] = None,
+) -> None:
+    """读取桌面设置并导出加密的便携证书文件。"""
+    try:
+        desktop = read_desktop_settings(settings)
+        payload = build_payload(desktop)
+        encrypted = encrypt_payload(payload)
+        _write_atomic_bytes(out, encrypted)
+    except (CertificateError, OSError) as exc:
+        _exit_with_error(str(exc))
+    typer.echo(f"证书已导出: {out}")
+    typer.echo(
+        json.dumps(
+            masked_payload(payload),
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+@cert_app.command("inspect")
+def cert_inspect(
+    file: Annotated[Path, typer.Option("--file", help="证书文件路径。")],
+) -> None:
+    """解密证书并打印脱敏后的结构（不显示密钥真值）。"""
+    try:
+        data = file.read_bytes()
+        payload = decrypt_payload(data)
+    except (CertificateError, OSError) as exc:
+        _exit_with_error(str(exc))
+    typer.echo(
+        json.dumps(
+            masked_payload(payload),
+            ensure_ascii=False,
+            indent=2,
+        )
     )
 
 
