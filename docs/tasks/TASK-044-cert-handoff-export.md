@@ -1,6 +1,6 @@
 # TASK-044: 证书导出交付（供用户随安装包发导师）+ 固定密钥安全发现报告
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-017/018（证书导出/导入机制）；用户 2026-12-30 请求
 - 设计依据：certificate.py（AES-256-GCM、key()=SHA256 固定域串）、cli.py cert export/inspect
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -28,3 +28,7 @@ certificate.py key() 为固定域串 SHA-256（无口令）→ 证书等同明�
 ## 交付报告（≤250 字）
 
 两文件绝对路径与体积、证书脱敏结构摘要、安装包来源（CI/本地）、安全发现、假设与待决。
+
+## 验收记录
+
+- [2026-12-30] 验收：**通过（Accepted）**。组长独立核验：dist/handoff/ 两文件在位——证书 677 B、安装包 **40,496,989 B 与 Release v0.1.0 资产大小一致** ✓；`cert inspect --file` 脱敏结构独立复跑：schema 1、llm.base_url=https://llmapi.paratera.com、api_key=*** 非空、models=[DeepSeek-V4.1-Flash-1214]（efforts 5/context_windows 3）、selected high/400K、ocr mode=auto/cloud=mineru/fallback=paddleocr、mineru.token 与 paddleocr.api_key=*** 非空、paddle url/model=PaddleOCR-VL-1.8 在位 ✓；git status 干净（临时 DPAPI settings 已删、dist/handoff gitignore）✓。**安装包来源**：CI Release v0.1.0 资产（workflow 首跑 conclusion=success，组长监控实证）✓。**安全发现采信**：key() 固定域串 SHA-256 无口令→证书视同明文凭据；导师导入即获用户 Paratera/MinerU/PaddleOCR 密钥；口令保护修复另立卡。**待决**：证书口令化方案、本地旧安装版是否由 CI 包更新（用户自定）。提交：<hash 待回填>。
