@@ -59,6 +59,7 @@
 | [TASK-032](TASK-032-frontend-about-theme-buttons.md) | 前端：关于模态 + topbar 三按钮（主题文案/关于/设置，ADR-0014） | TASK-029-fix | Accepted |
 | [TASK-033](TASK-033-forensics-vlm-fallback.md) | 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级，ADR-0011） | TASK-028、039 | Accepted |
 | [TASK-043](TASK-043-mapreduce-text-split-cost.md) | map-reduce 按批切分文本降本（040 成本事实，用户知情批准） | TASK-040-fix | Accepted |
+| [TASK-044](TASK-044-cert-handoff-export.md) | 证书导出交付（随安装包发导师）+ 固定密钥安全发现报告 | TASK-017、018 | In Progress |
 | [TASK-034](TASK-034-desktop-forensics-ui.md) | 桌面壳取证 UI（启用开关、视觉端点、教程/证据说明，ADR-0011） | TASK-033、041 | Accepted |
 | [TASK-035](TASK-035-desktop-install-e2e-verification.md) | 装机实测：重建 NSIS（含 032）→ 静默安装 → 真实窗口全链路验证（用户授权装机） | TASK-030、031、032 | Accepted |
 | [TASK-036](TASK-036-build-script-robustness.md) | 构建脚本加固：UTF-8 BOM（PS 5.1 兼容）+ npm ci 占用防护（035 bug 2/3） | TASK-035 | Accepted |
