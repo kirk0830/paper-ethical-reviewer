@@ -42,6 +42,7 @@ const globalStatusDot = byId<HTMLSpanElement>('global-status-dot');
 const globalStatusText = byId<HTMLSpanElement>('global-status-text');
 
 const themeToggle = byId<HTMLButtonElement>('theme-toggle');
+const aboutBtn = byId<HTMLButtonElement>('about-btn');
 const settingsBtn = byId<HTMLButtonElement>('settings-btn');
 
 const pathInput = byId<HTMLInputElement>('path-input');
@@ -136,6 +137,13 @@ const tutorialPanels: HTMLDivElement[] = [
   byId<HTMLDivElement>('tutorial-panel-mineru'),
 ];
 
+const aboutModal = byId<HTMLDivElement>('about-modal');
+const aboutCard = aboutModal.querySelector<HTMLDivElement>('.modal-card');
+const aboutCloseBtn = byId<HTMLButtonElement>('about-close-btn');
+const aboutCloseFooterBtn = byId<HTMLButtonElement>(
+  'about-close-footer-btn',
+);
+
 // ---------- State ----------
 
 let running = false;
@@ -149,6 +157,8 @@ let certLocked = false;
 
 let tutorialOpener: HTMLElement | null = null;
 let activeTutorialTab = 0;
+
+let aboutOpener: HTMLElement | null = null;
 
 let modalModels: ModelEntry[] = [];
 let modalSelectedModel = '';
@@ -218,8 +228,9 @@ function applyTheme(theme: Theme): void {
   void root.offsetWidth;
   root.classList.remove('theme-switching');
   const isDark = theme === 'dark';
-  const label = isDark ? '切换浅色模式' : '切换深色模式';
-  themeToggle.innerHTML = icon(isDark ? 'sun' : 'moon', 18);
+  const label = isDark ? '日光模式' : '夜晚模式';
+  themeToggle.innerHTML =
+    icon(isDark ? 'sun' : 'moon', 16) + `<span>${label}</span>`;
   themeToggle.setAttribute('aria-label', label);
   themeToggle.title = label;
 }
@@ -1582,6 +1593,30 @@ function closeTutorial(): void {
   opener.focus();
 }
 
+// ---------- About modal ----------
+
+function openAbout(): void {
+  if (!aboutModal.hidden) {
+    return;
+  }
+  aboutOpener =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : aboutBtn;
+  aboutModal.hidden = false;
+  aboutCloseBtn.focus();
+}
+
+function closeAbout(): void {
+  if (aboutModal.hidden) {
+    return;
+  }
+  aboutModal.hidden = true;
+  const opener = aboutOpener ?? aboutBtn;
+  aboutOpener = null;
+  opener.focus();
+}
+
 // ---------- Event wiring ----------
 
 function wireEvents(): void {
@@ -1695,6 +1730,32 @@ function wireEvents(): void {
     logStick = true;
     scrollBottomBtn.hidden = true;
     logPanel.focus();
+  });
+
+  aboutBtn.addEventListener('click', () => {
+    openAbout();
+  });
+  aboutCloseBtn.addEventListener('click', () => {
+    closeAbout();
+  });
+  aboutCloseFooterBtn.addEventListener('click', () => {
+    closeAbout();
+  });
+  aboutModal.addEventListener('click', (event) => {
+    if (event.target === aboutModal) {
+      closeAbout();
+    }
+  });
+  aboutModal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAbout();
+      return;
+    }
+    if (aboutCard !== null) {
+      trapFocus(aboutCard, event);
+    }
   });
 
   settingsBtn.addEventListener('click', () => {
@@ -1884,6 +1945,7 @@ async function init(): Promise<void> {
   settingsCloseBtn.innerHTML = icon('x', 16);
   modelModalCloseBtn.innerHTML = icon('x', 16);
   tutorialCloseBtn.innerHTML = icon('x', 16);
+  aboutCloseBtn.innerHTML = icon('x', 16);
   copyReportBtn.innerHTML = icon('copy', 16);
   updateApiKeyToggle();
   activateTutorialTab(0);

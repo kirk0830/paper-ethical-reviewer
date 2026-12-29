@@ -1824,6 +1824,81 @@ select {
   margin-top: 2px;
 }
 
+/* ---------- About modal ---------- */
+
+.about-body {
+  gap: var(--space-4);
+}
+
+.about-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.about-logo {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+
+.about-head__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.about-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.about-version {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.about-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.about-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.about-label {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.about-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.about-credit {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 @media (max-width: 640px) {
   .field-grid {
     grid-template-columns: 1fr;

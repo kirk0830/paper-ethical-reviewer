@@ -1,6 +1,6 @@
 # TASK-032: 前端关于模态 + topbar 三按钮（主题文案/关于/设置）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-029-fix（desktop/index.html、main.ts、style.css 刚被 029/029-fix 修改，须基于验收后状态）
 - 设计依据：`docs/adr/0014-release-engineering-about-page.md` §4（权威，修订 ADR-0007 topbar）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -38,3 +38,7 @@ build ✓；三按钮顺序与文案符合 ADR-0014 §4；关于模态内容齐�
 ## 交付报告（≤300 字）
 
 完成事项、文件清单、build 真实结果、假设与待决、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长复核：git 范围仅 desktop/index.html、src/main.ts、src/style.css（tauri.conf 改动属 030 未触碰）✓；`npm run build` ✓（268ms）。**内置浏览器独立目检**（localhost:1420）：topbar 三按钮 [夜晚模式][关于][设置] ✓；主题 DOM 切换 dark↔light 文案/aria 同步、localStorage(per-theme) 持久化、**刷新后按存储态初始化文案正确** ✓；关于模态内容齐全（仓库/Issues URL、PolyForm Noncommercial、v0.1.0、署名）、**a[href]=0**、URL user-select:all ✓；打开焦点落 about-close-btn ✓；Esc/遮罩（target===aboutModal）/关闭按钮/底部按钮四路关闭 ✓；焦点陷阱 Tab 末→首、Shift+Tab 首→末回绕 ✓；**焦点归还 about-btn ✓**（合成 click 不移焦点致初测 false，显式 focus 后确认，代码审阅 openAbout 记录 activeElement 逻辑正确）；不回归：tips-body 128px、门控初始 disabled、进度带 H2+OL ✓。**验证缺口（如实记录）**：本会话内置浏览器真实鼠标事件投递失效（计数探针 clicks=0，activate 后仍 0，疑面板隐藏），组长改用 DOM 级功能验证+代码审阅+命中元素检查（elementFromPoint 命中按钮内 SPAN，无遮挡）；子代理已用 headless Edge CDP 真实事件验证焦点陷阱/Esc/遮罩/持久化，结论一致。提交：<hash 待回填>。
