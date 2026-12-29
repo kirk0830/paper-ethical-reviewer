@@ -89,10 +89,36 @@ def _result_json(
     payload: dict[str, Any] = {
         "verdict": {"risk_level": risk, "summary": summary},
         "issues": [] if issues is None else issues,
+        "limitations": [] if limitations is None else limitations,
     }
-    if limitations is not None:
-        payload["limitations"] = limitations
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _nested_result_json(
+    *,
+    risk: str = "low",
+    summary: str = "总体结论",
+    issues: list[dict[str, Any]] | None = None,
+    limitations: list[str] | None = None,
+) -> str:
+    """构造 issues/limitations 错位嵌套在 verdict 内的 JSON 字符串。
+
+    Args:
+        risk: risk_level。
+        summary: verdict.summary。
+        issues: 错位嵌套进 verdict 的 issues 列表。
+        limitations: 错位嵌套进 verdict 的 limitations 列表。
+
+    Returns:
+        JSON 字符串。
+    """
+    verdict: dict[str, Any] = {
+        "risk_level": risk,
+        "summary": summary,
+        "issues": [] if issues is None else issues,
+        "limitations": [] if limitations is None else limitations,
+    }
+    return json.dumps({"verdict": verdict}, ensure_ascii=False)
 
 
 def _response(
@@ -282,6 +308,47 @@ def test_single_parse_failure_repairs_and_succeeds() -> None:
     assert "上面的输出无法解析为合法 JSON" in repair_text
     assert "原因：" in repair_text
     assert "请只输出符合要求的 JSON 对象。" in repair_text
+
+
+def test_parse_review_json_rejects_nested_issues_limitations() -> None:
+    """issues/limitations 嵌套在 verdict 内时抛 ReviewParseError。"""
+    nested = _nested_result_json(
+        issues=[_issue("嵌套问题")],
+        limitations=["无法运行代码复算"],
+    )
+    with pytest.raises(ReviewParseError):
+        parse_review_json(nested)
+
+
+def test_single_nested_payload_repairs_and_preserves_fields() -> None:
+    """首次返回嵌套 JSON 触发修复重试，最终完整保留字段。"""
+    nested = _nested_result_json(
+        issues=[_issue("嵌套问题")],
+        limitations=["无法运行代码复算"],
+    )
+    valid = _result_json(
+        risk="medium",
+        summary="修复后结论",
+        issues=[_issue("问题一")],
+        limitations=["无法运行代码复算", "无 Excel 源数据"],
+    )
+    contents = [nested, valid]
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(contents.pop(0))
+
+    engine = _make_engine(handler)
+    result, meta = engine.review(_PROMPT, [_small_doc()])
+    assert meta.mode == "single"
+    assert meta.repair_retries == 1
+    assert meta.calls == 2
+    assert len(bodies) == 2
+    assert result.verdict.risk_level == "medium"
+    assert result.verdict.summary == "修复后结论"
+    assert [issue.title for issue in result.issues] == ["问题一"]
+    assert result.limitations == ["无法运行代码复算", "无 Excel 源数据"]
 
 
 def test_single_repair_still_fails_raises() -> None:

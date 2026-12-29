@@ -11,6 +11,7 @@ from paper_ethical_reviewer.llm.schema import (
     Evidence,
     Issue,
     ReviewResult,
+    Verdict,
 )
 
 
@@ -40,6 +41,7 @@ def _valid_payload() -> dict[str, Any]:
                 "suggestion": "提供原始数据。",
             }
         ],
+        "limitations": [],
     }
 
 
@@ -55,13 +57,88 @@ def test_valid_payload_parses() -> None:
     assert result.limitations == []
 
 
-def test_issues_default_empty() -> None:
-    """缺少 issues 字段时默认为空列表。"""
+def test_missing_issues_rejected() -> None:
+    """缺少 issues 字段时校验失败。"""
+    payload = _valid_payload()
+    del payload["issues"]
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_missing_limitations_rejected() -> None:
+    """缺少 limitations 字段时校验失败。"""
+    payload = _valid_payload()
+    del payload["limitations"]
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_explicit_empty_lists_accepted() -> None:
+    """显式给出空的 issues 与 limitations 合法。"""
     result = ReviewResult.model_validate(
-        {"verdict": {"risk_level": "none", "summary": "未发现问题。"}}
+        {
+            "verdict": {"risk_level": "none", "summary": "未发现问题。"},
+            "issues": [],
+            "limitations": [],
+        }
     )
     assert result.issues == []
     assert result.limitations == []
+
+
+def test_review_result_extra_field_rejected() -> None:
+    """ReviewResult 顶层出现未知字段时校验失败。"""
+    payload = _valid_payload()
+    payload["extra_key"] = "多余字段"
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_verdict_extra_field_rejected() -> None:
+    """Verdict 中出现未知字段（如嵌套 issues）时校验失败。"""
+    payload = _valid_payload()
+    payload["verdict"]["issues"] = payload["issues"]
+    payload["verdict"]["limitations"] = []
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_issue_extra_field_rejected() -> None:
+    """Issue 出现未知字段时校验失败。"""
+    payload = _valid_payload()
+    payload["issues"][0]["extra_key"] = "多余字段"
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_evidence_extra_field_rejected() -> None:
+    """Evidence 出现未知字段时校验失败。"""
+    payload = _valid_payload()
+    payload["issues"][0]["evidence"][0]["extra_key"] = "多余字段"
+    with pytest.raises(ValidationError):
+        ReviewResult.model_validate(payload)
+
+
+def test_models_direct_extra_field_rejected() -> None:
+    """各模型独立校验同样拒绝未知字段。"""
+    with pytest.raises(ValidationError):
+        Verdict(risk_level="low", summary="结论", extra_key="x")
+    with pytest.raises(ValidationError):
+        Issue(
+            category="data",
+            severity="minor",
+            evidence_grade="C",
+            title="标题",
+            description="描述",
+            extra_key="x",
+        )
+    with pytest.raises(ValidationError):
+        Evidence(
+            document="main.pdf",
+            location="p.1",
+            quote="引文",
+            extra_key="x",
+        )
 
 
 def test_limitations_parsed() -> None:

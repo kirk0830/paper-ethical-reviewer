@@ -6,7 +6,7 @@
 
 - **仓库**：`E:\paper-ethical-reviewer`，学术论文伦理审查工具。
 - **形态**：Python CLI 是唯一业务核心（入口 `paper-review`）；后期加 Tauri 2 桌面壳，壳只负责设置、拉起与监控 CLI、展示报告。
-- **当前阶段**：CLI MVP 已完成（TASK-001~006 全部验收通过，见 `docs/tasks/README.md`）；待正式提示词与真实服务冒烟，下一阶段为 Tauri 2 桌面壳。
+- **当前阶段**：CLI 完成提示词适配（schema 1.1）并通过真实服务冒烟（PaddleOCR 云 OCR + DeepSeek，TASK-001~009 全部验收通过，见 `docs/tasks/README.md`）；下一阶段为更多真实论文验证与 Tauri 2 桌面壳。
 - **单篇流程**：输入路径 → `discover` 分组 → 逐 PDF 文本化（本地 pypdfium2 直提优先，不达标走云 OCR：MinerU 主 / PaddleOCR 备；sha256 幂等缓存）→ 拼装上下文（正文 + SI，带页码锚点）→ LLM 审查（OpenAI 兼容，单次调用或 map-reduce）→ `reports/<paper-id>/report.md + report.json + llm_raw.txt`。
 - **结构化输出**：用户提示词只写审查判据；工具在外层固定 JSON 结构（`verdict` + `issues`），见 `docs/design.md` §6。
 

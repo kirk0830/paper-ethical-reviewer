@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 RiskLevel = Literal["high", "medium", "low", "none"]
 Severity = Literal["critical", "major", "minor"]
@@ -31,6 +31,8 @@ def _reject_blank(value: str) -> str:
 class Evidence(BaseModel):
     """单条证据：文档、位置与逐字引文。"""
 
+    model_config = ConfigDict(extra="forbid")
+
     document: str
     location: str
     quote: str
@@ -42,6 +44,8 @@ class Evidence(BaseModel):
 
 class Issue(BaseModel):
     """单条审查问题。"""
+
+    model_config = ConfigDict(extra="forbid")
 
     category: str
     severity: Severity
@@ -60,6 +64,8 @@ class Issue(BaseModel):
 class Verdict(BaseModel):
     """总体审查结论。"""
 
+    model_config = ConfigDict(extra="forbid")
+
     risk_level: RiskLevel
     summary: str
 
@@ -69,6 +75,8 @@ class Verdict(BaseModel):
 class ReviewResult(BaseModel):
     """一次审查（或分段审查的部分结果）的完整结构化输出。"""
 
+    model_config = ConfigDict(extra="forbid")
+
     verdict: Verdict
-    issues: list[Issue] = Field(default_factory=list)
-    limitations: list[str] = Field(default_factory=list)
+    issues: list[Issue]
+    limitations: list[str]

@@ -32,4 +32,4 @@
 | [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | Accepted |
 | [TASK-007](TASK-007-prompt-adaptation-schema-1.1-env.md) | 提示词适配、输出 schema 1.1 与环境变量接入 | TASK-001~006 | Accepted |
 | [TASK-008](TASK-008-real-e2e-smoke.md) | 真实链路冒烟（PaddleOCR 云识别 + DeepSeek 审查） | TASK-007 | Accepted |
-| [TASK-009](TASK-009-schema-strict-extra-forbid.md) | 加固 schema 解析（extra=forbid、必填 issues/limitations），修复静默丢字段 | TASK-007 | In Progress |
+| [TASK-009](TASK-009-schema-strict-extra-forbid.md) | 加固 schema 解析（extra=forbid、必填 issues/limitations），修复静默丢字段 | TASK-007 | Accepted |

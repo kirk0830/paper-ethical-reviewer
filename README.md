@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-CLI MVP 已完成（TASK-001~006 验收通过，见 `docs/tasks/`）；待正式提示词与真实服务冒烟。开发顺序：**CLI → Tauri 2 桌面壳 → 安装包分发**。
+CLI 已完成提示词适配（schema 1.1）并通过 PaddleOCR + DeepSeek 真实服务冒烟（TASK-001~009 验收通过，见 `docs/tasks/`）。开发顺序：**CLI → Tauri 2 桌面壳 → 安装包分发**。
 
 ## 文档
 

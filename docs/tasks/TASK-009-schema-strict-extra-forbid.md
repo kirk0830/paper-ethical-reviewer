@@ -1,6 +1,6 @@
 # TASK-009: 加固 schema 解析——禁止多余字段并强制必填（修复静默丢字段）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-007（schema 1.1）
 - 来源：TASK-008 真实冒烟发现
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -44,3 +44,7 @@ TASK-008 第一次真实调用时，模型返回的 JSON 把 `issues` 与 `limit
 ## 交付报告格式（≤ 300 字）
 
 完成事项、修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（43 files）、`pytest -q` 354 passed；审阅 `schema.py`：四个模型均 `extra="forbid"`，`issues`/`limitations` 必填；新增回归测试覆盖嵌套 JSON 抛 `ReviewParseError` 与修复重试保留字段。
