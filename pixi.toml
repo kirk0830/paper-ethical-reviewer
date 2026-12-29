@@ -1,0 +1,23 @@
+[workspace]
+name = "paper-ethical-reviewer"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+python = "3.12.*"
+
+[pypi-dependencies]
+paper-ethical-reviewer = { path = ".", editable = true }
+
+[feature.dev.dependencies]
+pytest = "*"
+pytest-cov = "*"
+ruff = "*"
+
+[environments]
+default = { features = ["dev"] }
+
+[tasks]
+ruff = "ruff"
+pytest = "pytest"
+paper-review = "paper-review"

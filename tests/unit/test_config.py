@@ -1,0 +1,219 @@
+"""config 模块单元测试。"""
+
+from pathlib import Path
+
+import platformdirs
+import pytest
+
+from paper_ethical_reviewer.config import (
+    APP_NAME,
+    DEFAULT_CONTEXT_WINDOW,
+    AppConfig,
+    ConfigError,
+    default_cache_root,
+    default_config_path,
+    effective_cache_root,
+    load_config,
+    save_config,
+    set_value,
+)
+
+
+def test_default_values() -> None:
+    """默认配置字段取值符合契约。"""
+    cfg = AppConfig()
+    assert cfg.llm.base_url == ""
+    assert cfg.llm.model == ""
+    assert cfg.llm.reasoning_effort == ""
+    assert cfg.llm.context_window == DEFAULT_CONTEXT_WINDOW == 128000
+    assert cfg.llm.timeout_s == 600
+    assert cfg.llm.max_retries == 3
+    assert cfg.ocr.mode == "auto"
+    assert cfg.ocr.cloud_provider == "mineru"
+    assert cfg.ocr.fallback_provider == "paddleocr"
+    assert cfg.paths.output_dir == "reports"
+    assert cfg.paths.cache_dir == ""
+
+
+def test_default_paths() -> None:
+    """默认配置路径与缓存根目录基于 platformdirs。"""
+    config_path = default_config_path()
+    assert (
+        config_path
+        == Path(platformdirs.user_config_dir(APP_NAME)) / "config.toml"
+    )
+    cache_root = default_cache_root()
+    assert cache_root == Path(platformdirs.user_cache_dir(APP_NAME)) / "cache"
+
+
+def test_effective_cache_root(tmp_path: Path) -> None:
+    """缓存目录为空时回退默认值，非空时使用配置值。"""
+    cfg = AppConfig()
+    assert effective_cache_root(cfg) == default_cache_root()
+    custom = str(tmp_path / "mycache")
+    cfg = set_value(cfg, "paths.cache_dir", custom)
+    assert effective_cache_root(cfg) == Path(custom)
+
+
+def test_load_missing_file_returns_defaults(tmp_path: Path) -> None:
+    """配置文件不存在时返回全默认配置。"""
+    cfg = load_config(tmp_path / "missing.toml")
+    assert cfg == AppConfig()
+
+
+def test_load_invalid_toml_raises(tmp_path: Path) -> None:
+    """TOML 语法错误抛出 ConfigError。"""
+    path = tmp_path / "bad.toml"
+    path.write_text("[llm\nmodel = 'x'\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+
+
+def test_load_invalid_field_type_raises(tmp_path: Path) -> None:
+    """字段类型不符时抛出 ConfigError。"""
+    path = tmp_path / "bad.toml"
+    path.write_text('[llm]\ncontext_window = "not-an-int"\n', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+
+
+def test_load_invalid_enum_raises(tmp_path: Path) -> None:
+    """非法枚举值抛出 ConfigError。"""
+    path = tmp_path / "bad.toml"
+    path.write_text('[ocr]\nmode = "bogus"\n', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+
+
+def test_load_ignores_unknown_keys_and_fills_defaults(
+    tmp_path: Path,
+) -> None:
+    """未知键被忽略，缺失子表按默认值填充。"""
+    path = tmp_path / "partial.toml"
+    path.write_text(
+        '[llm]\nmodel = "gpt-x"\nfuture_key = 1\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    assert cfg.llm.model == "gpt-x"
+    assert cfg.llm.timeout_s == 600
+    assert cfg.ocr.mode == "auto"
+    assert cfg.paths.output_dir == "reports"
+
+
+def test_save_load_round_trip(tmp_path: Path) -> None:
+    """保存后可无损读回，并自动建父目录。"""
+    path = tmp_path / "nested" / "dir" / "config.toml"
+    cfg = AppConfig()
+    cfg = set_value(cfg, "llm.base_url", "https://example.test/v1")
+    cfg = set_value(cfg, "llm.model", "demo-model")
+    cfg = set_value(cfg, "llm.context_window", "64000")
+    cfg = set_value(cfg, "ocr.mode", "always")
+    saved = save_config(cfg, path)
+    assert saved == path
+    assert path.exists()
+    assert load_config(path) == cfg
+
+
+def test_save_config_default_path(tmp_path: Path, monkeypatch) -> None:
+    """未显式指定路径时写入默认配置路径。"""
+    target = tmp_path / "default" / "config.toml"
+    monkeypatch.setattr(
+        "paper_ethical_reviewer.config.default_config_path",
+        lambda: target,
+    )
+    result = save_config(AppConfig())
+    assert result == target
+    assert target.exists()
+
+
+def test_set_value_string_keys() -> None:
+    """字符串键可任意取值（含空字符串）。"""
+    cfg = AppConfig()
+    cfg = set_value(cfg, "llm.base_url", "http://localhost:8000")
+    cfg = set_value(cfg, "llm.model", "m1")
+    cfg = set_value(cfg, "llm.reasoning_effort", "high")
+    cfg = set_value(cfg, "paths.output_dir", "out")
+    cfg = set_value(cfg, "paths.cache_dir", "cache-dir")
+    assert cfg.llm.base_url == "http://localhost:8000"
+    assert cfg.llm.model == "m1"
+    assert cfg.llm.reasoning_effort == "high"
+    assert cfg.paths.output_dir == "out"
+    assert cfg.paths.cache_dir == "cache-dir"
+    cfg = set_value(cfg, "llm.reasoning_effort", "")
+    assert cfg.llm.reasoning_effort == ""
+
+
+def test_set_value_int_keys() -> None:
+    """整数键完成字符串到正整数转换。"""
+    cfg = AppConfig()
+    cfg = set_value(cfg, "llm.context_window", "32000")
+    cfg = set_value(cfg, "llm.timeout_s", "120")
+    cfg = set_value(cfg, "llm.max_retries", "5")
+    assert cfg.llm.context_window == 32000
+    assert cfg.llm.timeout_s == 120
+    assert cfg.llm.max_retries == 5
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "", "1.5"])
+def test_set_value_invalid_int_raises(bad: str) -> None:
+    """非正整数取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), "llm.timeout_s", bad)
+
+
+def test_set_value_does_not_mutate_original() -> None:
+    """原配置对象保持不变。"""
+    cfg = AppConfig()
+    updated = set_value(cfg, "llm.model", "new")
+    assert cfg.llm.model == ""
+    assert updated.llm.model == "new"
+
+
+def test_set_value_ocr_enums() -> None:
+    """OCR 枚举键合法取值可写入。"""
+    cfg = AppConfig()
+    cfg = set_value(cfg, "ocr.mode", "local")
+    cfg = set_value(cfg, "ocr.mode", "always")
+    cfg = set_value(cfg, "ocr.cloud_provider", "paddleocr")
+    cfg = set_value(cfg, "ocr.fallback_provider", "mineru")
+    cfg = set_value(cfg, "ocr.fallback_provider", "")
+    assert cfg.ocr.mode == "always"
+    assert cfg.ocr.cloud_provider == "paddleocr"
+    assert cfg.ocr.fallback_provider == ""
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("ocr.mode", "fast"),
+        ("ocr.mode", ""),
+        ("ocr.cloud_provider", "other"),
+        ("ocr.cloud_provider", ""),
+        ("ocr.fallback_provider", "other"),
+    ],
+)
+def test_set_value_invalid_enum_raises(key: str, value: str) -> None:
+    """非法枚举取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), key, value)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["llm.api_key", "unknown.key", "ocr.mineru.token", "llm", ""],
+)
+def test_set_value_rejected_keys(key: str) -> None:
+    """未知键与密钥类键被拒绝并提示 set-key。"""
+    with pytest.raises(ConfigError) as excinfo:
+        set_value(AppConfig(), key, "value")
+    assert "config set-key" in str(excinfo.value)
+
+
+def test_config_file_contains_no_secret_fields(tmp_path: Path) -> None:
+    """保存的配置文件中不存在密钥字段。"""
+    path = tmp_path / "config.toml"
+    save_config(AppConfig(), path)
+    text = path.read_text(encoding="utf-8")
+    assert "api_key" not in text
+    assert "token" not in text

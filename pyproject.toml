@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paper-ethical-reviewer"
+version = "0.1.0"
+description = "面向课题组的学术论文伦理审查工具"
+requires-python = ">=3.12"
+dependencies = [
+    "typer",
+    "httpx",
+    "pydantic>=2",
+    "pypdfium2",
+    "platformdirs",
+    "keyring",
+    "tomli-w",
+]
+
+[project.scripts]
+paper-review = "paper_ethical_reviewer.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-cov", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paper_ethical_reviewer"]
+
+[tool.ruff]
+line-length = 80
+extend-exclude = ["docs"]
+target-version = "py312"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "D", "UP", "B"]
+ignore = ["D415"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["paper_ethical_reviewer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: 使用假 HTTP 服务与临时目录的流程级测试",
+]

@@ -1,6 +1,6 @@
 # TASK-001: 项目骨架、pixi 环境、配置、凭据、事件与 config 子命令
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：无
 - 设计依据：`docs/design.md` §1、§7、§8、§9；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`（Windows，bash shell）
@@ -156,3 +156,7 @@ paper-review config show [--config PATH]
 2. 关键命令输出摘要（ruff check / format / pytest 数量 / paper-review --version）；
 3. 假设与待决（若有）；
 4. 未完成项（应为"无"）。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（13 files）、`pytest -q` 69 passed、`paper-review --version` → 0.1.0、`config show` 冒烟无密钥回显；`config.py` / `credentials.py` / `events.py` / `cli.py` 逐条对照契约通过。组长接受的偏差：构建后端 hatchling；ruff `extend-exclude = ["docs"]`、`ignore = ["D415"]`（中文句号误判）。
