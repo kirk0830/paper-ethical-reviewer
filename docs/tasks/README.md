@@ -44,3 +44,4 @@
 | [TASK-018](TASK-018-rust-cert-ocr-settings.md) | Rust：证书导入/卸载、OCR 设置字段与注入、去 hardcode | TASK-017 | Accepted |
 | [TASK-019](TASK-019-frontend-ocr-cert-tutorials.md) | 前端：OCR 节、证书导入/卸载锁定、API 教程三 tab | TASK-018 | Accepted |
 | [TASK-020](TASK-020-workspace-layout-progress-band.md) | 前端布局：状态灯左下、左栏重排、全宽工作进度地铁步骤带、去冗余就绪 | TASK-019 | Accepted |
+| [TASK-021](TASK-021-forensics-replay-core.md) | 取证重放算法核心（numpy+假设 schema+仿射匹配+统计评分+单元测试） | 无（ADR-0011） | In Progress |
