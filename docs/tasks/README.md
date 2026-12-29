@@ -52,3 +52,4 @@
 | [TASK-026](TASK-026-frontend-tips-panel-gating.md) | 前端：提示板块独立承载消息栏 + 运行按钮就绪门控（ADR-0012） | TASK-020、023 | Accepted |
 | [TASK-027](TASK-027-forensics-config-discover.md) | 取证配置与发现接入（ForensicsConfig + CLI/env + discover SI 数据文件） | TASK-024、025 | Accepted |
 | [TASK-028](TASK-028-forensics-pipeline-stage.md) | 取证 pipeline stage 编排（acquire→重放→披露→分级→issues + 复现包 + 改 PDF 提示） | TASK-021~027 | In Progress |
+| [TASK-029](TASK-029-frontend-progress-compact-tips-scroll.md) | 前端：工作进度紧凑（标题步骤同行）+ 指标移入提示卡固定高度滚动（ADR-0013） | TASK-026、028 | Pending |
