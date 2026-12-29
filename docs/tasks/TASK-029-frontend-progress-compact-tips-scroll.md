@@ -58,4 +58,4 @@ build/cargo/fmt ✓；工作进度带一行（标题+步骤）、无 details/run
 
 ## 验收记录
 
-- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：`npm run build` ✓（tsc strict + vite 295ms）、`cargo fmt --check` ✓、`cargo test` **40 passed** ✓；git 范围仅 desktop/index.html、src/main.ts、src/style.css ✓。**内置浏览器几何实测**（localhost:1420，innerH=1209）：进度带高 74px、子元素仅 H2#status-title+OL#steps、标题与步骤 centerY 均 1123（同行）✓；#run-progress 已移除 ✓；dl#details 已在 .tips-body 内 ✓；.tips-body 固定 240px、overflow-y:auto ✓；空闲占位可见 ✓。**运行态模拟**（注入 10 行指标）：左列溢出 9px（出现滚动条，即用户反馈点）；高度扫描 240→96px：≤200px 时左列溢出归零。**用户细化反馈**（见上节）另派 TASK-029-fix 矮化至 8rem/128px，本卡按原契约（15rem 为卡默认）验收。提交：<hash 待回填>。
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：`npm run build` ✓（tsc strict + vite 295ms）、`cargo fmt --check` ✓、`cargo test` **40 passed** ✓；git 范围仅 desktop/index.html、src/main.ts、src/style.css ✓。**内置浏览器几何实测**（localhost:1420，innerH=1209）：进度带高 74px、子元素仅 H2#status-title+OL#steps、标题与步骤 centerY 均 1123（同行）✓；#run-progress 已移除 ✓；dl#details 已在 .tips-body 内 ✓；.tips-body 固定 240px、overflow-y:auto ✓；空闲占位可见 ✓。**运行态模拟**（注入 10 行指标）：左列溢出 9px（出现滚动条，即用户反馈点）；高度扫描 240→96px：≤200px 时左列溢出归零。**用户细化反馈**（见上节）另派 TASK-029-fix 矮化至 8rem/128px，本卡按原契约（15rem 为卡默认）验收。提交：69c143e。
