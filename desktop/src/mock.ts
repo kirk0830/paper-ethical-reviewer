@@ -61,6 +61,9 @@ function certSettings(): Settings {
     },
     vision_enabled: true,
     vision_dpi: DEFAULT_VISION_DPI,
+    forensics_enabled: false,
+    forensics_vision_base_url: '',
+    forensics_vision_model: '',
     cert_installed: true,
   };
 }
@@ -82,6 +85,9 @@ let settings: Settings = {
   ocr: defaultOcr(),
   vision_enabled: true,
   vision_dpi: DEFAULT_VISION_DPI,
+  forensics_enabled: false,
+  forensics_vision_base_url: '',
+  forensics_vision_model: '',
   cert_installed: false,
 };
 
@@ -110,6 +116,9 @@ function cloneSettings(value: Settings): Settings {
     },
     vision_enabled: value.vision_enabled,
     vision_dpi: value.vision_dpi,
+    forensics_enabled: value.forensics_enabled,
+    forensics_vision_base_url: value.forensics_vision_base_url,
+    forensics_vision_model: value.forensics_vision_model,
     cert_installed: value.cert_installed,
   };
 }
@@ -174,6 +183,12 @@ function validateSettings(input: Settings): Settings {
     ? input.vision_dpi
     : DEFAULT_VISION_DPI;
   const certInstalled = Boolean(input.cert_installed);
+  const forensicsEnabled =
+    typeof input.forensics_enabled === 'boolean'
+      ? input.forensics_enabled
+      : false;
+  const forensicsVisionBaseUrl = (input.forensics_vision_base_url ?? '').trim();
+  const forensicsVisionModel = (input.forensics_vision_model ?? '').trim();
   if (models.length === 0) {
     return {
       base_url: baseUrl,
@@ -185,6 +200,9 @@ function validateSettings(input: Settings): Settings {
       ocr,
       vision_enabled: visionEnabled,
       vision_dpi: visionDpi,
+      forensics_enabled: forensicsEnabled,
+      forensics_vision_base_url: forensicsVisionBaseUrl,
+      forensics_vision_model: forensicsVisionModel,
       cert_installed: certInstalled,
     };
   }
@@ -214,6 +232,9 @@ function validateSettings(input: Settings): Settings {
     ocr,
     vision_enabled: visionEnabled,
     vision_dpi: visionDpi,
+    forensics_enabled: forensicsEnabled,
+    forensics_vision_base_url: forensicsVisionBaseUrl,
+    forensics_vision_model: forensicsVisionModel,
     cert_installed: certInstalled,
   };
 }

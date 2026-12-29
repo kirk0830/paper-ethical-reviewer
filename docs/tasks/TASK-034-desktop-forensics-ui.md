@@ -1,6 +1,6 @@
 # TASK-034: 桌面壳取证 UI（启用开关 + 视觉端点配置 + 教程/证据说明）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-033（VLM 通道已验收）、TASK-041（设置节先例）；ADR-0011 §7（env 注入键）
 - 设计依据：`docs/adr/0011-seed-replay-forensics.md` §1§6§7（权威）；ADR-0008/0018/041 设置模式先例
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -37,3 +37,7 @@ cargo/build ✓；默认关+迁移+注入正确；教程六要素；零回归；
 ## 交付报告（≤300 字）
 
 完成事项、文件清单、命令真实数字、目检结果、假设与待决、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：cargo fmt ✓、cargo test **48 passed**（44+4，含注入键名一致性/关闭态注入 false 断言）✓、npm run build ✓（340ms）；git 仅 desktop 6 文件 ✓。**组长内置浏览器独立抽查**：设置「数值取证」节在位、forensics-enabled-input 默认 **unchecked**、vision base_url/model 默认空 ✓；教程 **4 tab**（LLM/PaddleOCR/MinerU/数值取证说明）、取证面板含「复现包」「巧合概率」✓；提示卡 128px 不回归 ✓。子代理 CDP 实测采信：开启+填端点保存重开回填一致、取消清空恢复默认关、主页无取证常驻节点、视觉节开/150 不变、外部请求 0/控制台 0。**采信假设**：取证字段不随证书锁定（证书载荷不含取证配置，与 LLM/OCR 锁定区分）；enabled 恒注入 true/false。**未做**：证书取证字段扩展（ADR 可选）、真实 Tauri 联调（cargo+mock 覆盖，042 重装时一并验）。提交：<hash 待回填>。

@@ -21,6 +21,9 @@ pub const ENV_OCR_PADDLEOCR_URL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_URL";
 pub const ENV_OCR_PADDLEOCR_MODEL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL";
 pub const ENV_VISION_ENABLED: &str = "PAPER_REVIEW_VISION_ENABLED";
 pub const ENV_VISION_DPI: &str = "PAPER_REVIEW_VISION_DPI";
+pub const ENV_FORENSICS_ENABLED: &str = "PAPER_REVIEW_FORENSICS_ENABLED";
+pub const ENV_FORENSICS_VISION_BASE_URL: &str = "PAPER_REVIEW_FORENSICS_VISION_BASE_URL";
+pub const ENV_FORENSICS_VISION_MODEL: &str = "PAPER_REVIEW_FORENSICS_VISION_MODEL";
 pub const OCR_FALLBACK_DISABLED: &str = "none";
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -164,6 +167,22 @@ pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
     };
     push_non_empty(&mut vars, ENV_VISION_ENABLED, vision_enabled);
     push_non_empty(&mut vars, ENV_VISION_DPI, &settings.vision_dpi.to_string());
+    let forensics_enabled = if settings.forensics_enabled {
+        "true"
+    } else {
+        "false"
+    };
+    push_non_empty(&mut vars, ENV_FORENSICS_ENABLED, forensics_enabled);
+    push_non_empty(
+        &mut vars,
+        ENV_FORENSICS_VISION_BASE_URL,
+        &settings.forensics_vision_base_url,
+    );
+    push_non_empty(
+        &mut vars,
+        ENV_FORENSICS_VISION_MODEL,
+        &settings.forensics_vision_model,
+    );
     vars
 }
 
@@ -474,6 +493,71 @@ mod tests {
         assert!(source.contains("_VISION_DPIS = frozenset({100, 150, 200})"));
         assert_eq!(settings::VALID_VISION_DPIS, [100_u32, 150_u32, 200_u32]);
         assert_eq!(settings::DEFAULT_VISION_DPI, 150);
+    }
+
+    #[test]
+    fn session_env_injects_forensics_keys_with_default_off() {
+        let get = |settings: &Settings, name: &str| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+
+        let defaults = Settings::default();
+        assert_eq!(
+            get(&defaults, ENV_FORENSICS_ENABLED),
+            Some("false".to_string())
+        );
+        assert_eq!(get(&defaults, ENV_FORENSICS_VISION_BASE_URL), None);
+        assert_eq!(get(&defaults, ENV_FORENSICS_VISION_MODEL), None);
+
+        let enabled = Settings {
+            forensics_enabled: true,
+            forensics_vision_base_url: "https://vision.example/v1".to_string(),
+            forensics_vision_model: "vision-model".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            get(&enabled, ENV_FORENSICS_ENABLED),
+            Some("true".to_string())
+        );
+        assert_eq!(
+            get(&enabled, ENV_FORENSICS_VISION_BASE_URL),
+            Some("https://vision.example/v1".to_string())
+        );
+        assert_eq!(
+            get(&enabled, ENV_FORENSICS_VISION_MODEL),
+            Some("vision-model".to_string())
+        );
+
+        let blank = Settings {
+            forensics_enabled: true,
+            forensics_vision_base_url: "   ".to_string(),
+            forensics_vision_model: "".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&blank, ENV_FORENSICS_ENABLED), Some("true".to_string()));
+        assert_eq!(get(&blank, ENV_FORENSICS_VISION_BASE_URL), None);
+        assert_eq!(get(&blank, ENV_FORENSICS_VISION_MODEL), None);
+    }
+
+    #[test]
+    fn forensics_env_keys_match_python_env_overrides() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/paper_ethical_reviewer/env_overrides.py"),
+        )
+        .expect("read env_overrides.py");
+        assert!(source.contains(&format!(
+            "ENV_FORENSICS_ENABLED = \"{ENV_FORENSICS_ENABLED}\""
+        )));
+        assert!(source.contains(&format!(
+            "ENV_FORENSICS_VISION_BASE_URL = \"{ENV_FORENSICS_VISION_BASE_URL}\""
+        )));
+        assert!(source.contains(&format!(
+            "ENV_FORENSICS_VISION_MODEL = \"{ENV_FORENSICS_VISION_MODEL}\""
+        )));
     }
 
     #[test]

@@ -32,6 +32,9 @@ export interface Settings {
   ocr: OcrConfig;
   vision_enabled: boolean;
   vision_dpi: number;
+  forensics_enabled: boolean;
+  forensics_vision_base_url: string;
+  forensics_vision_model: string;
   cert_installed: boolean;
 }
 

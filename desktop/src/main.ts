@@ -101,6 +101,13 @@ const ocrAdvancedToggle = byId<HTMLButtonElement>('ocr-advanced-toggle');
 const ocrAdvancedPanel = byId<HTMLDivElement>('ocr-advanced-panel');
 const visionEnabledInput = byId<HTMLInputElement>('vision-enabled-input');
 const visionDpiSelect = byId<HTMLSelectElement>('vision-dpi-select');
+const forensicsEnabledInput = byId<HTMLInputElement>('forensics-enabled-input');
+const forensicsVisionBaseUrlInput = byId<HTMLInputElement>(
+  'forensics-vision-base-url-input',
+);
+const forensicsVisionModelInput = byId<HTMLInputElement>(
+  'forensics-vision-model-input',
+);
 const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
 const settingsError = byId<HTMLDivElement>('settings-error');
@@ -134,11 +141,13 @@ const tutorialTabs: HTMLButtonElement[] = [
   byId<HTMLButtonElement>('tutorial-tab-llm'),
   byId<HTMLButtonElement>('tutorial-tab-paddle'),
   byId<HTMLButtonElement>('tutorial-tab-mineru'),
+  byId<HTMLButtonElement>('tutorial-tab-forensics'),
 ];
 const tutorialPanels: HTMLDivElement[] = [
   byId<HTMLDivElement>('tutorial-panel-llm'),
   byId<HTMLDivElement>('tutorial-panel-paddle'),
   byId<HTMLDivElement>('tutorial-panel-mineru'),
+  byId<HTMLDivElement>('tutorial-panel-forensics'),
 ];
 
 const aboutModal = byId<HTMLDivElement>('about-modal');
@@ -402,6 +411,9 @@ function cloneSettings(value: Settings): Settings {
     },
     vision_enabled: value.vision_enabled,
     vision_dpi: value.vision_dpi,
+    forensics_enabled: value.forensics_enabled,
+    forensics_vision_base_url: value.forensics_vision_base_url,
+    forensics_vision_model: value.forensics_vision_model,
     cert_installed: value.cert_installed,
   };
 }
@@ -1393,6 +1405,9 @@ function applySettingsToModal(settings: Settings): void {
   visionDpiSelect.value = VISION_DPIS.includes(settings.vision_dpi)
     ? String(settings.vision_dpi)
     : String(DEFAULT_VISION_DPI);
+  forensicsEnabledInput.checked = settings.forensics_enabled;
+  forensicsVisionBaseUrlInput.value = settings.forensics_vision_base_url;
+  forensicsVisionModelInput.value = settings.forensics_vision_model;
   renderHomeControls();
   updateGlobalStatus();
   updateActionButtons();
@@ -1433,6 +1448,9 @@ function buildSettingsFromModal(): Settings {
     ocr,
     vision_enabled: visionEnabledInput.checked,
     vision_dpi: Number(visionDpiSelect.value),
+    forensics_enabled: forensicsEnabledInput.checked,
+    forensics_vision_base_url: forensicsVisionBaseUrlInput.value.trim(),
+    forensics_vision_model: forensicsVisionModelInput.value.trim(),
     cert_installed: base?.cert_installed ?? false,
   };
 }

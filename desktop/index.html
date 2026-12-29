@@ -537,6 +537,63 @@
                 </p>
               </div>
             </section>
+
+            <section class="form-section" aria-labelledby="forensics-section-label">
+              <div class="section-head">
+                <h3 id="forensics-section-label" class="section-label">
+                  数值取证（可选）
+                </h3>
+                <span class="section-note">默认关闭，按需启用</span>
+              </div>
+              <div class="field">
+                <span class="field-label">启用数值取证</span>
+                <label class="chip-check">
+                  <input
+                    id="forensics-enabled-input"
+                    type="checkbox"
+                    class="chip-check__input"
+                  />
+                  <span class="chip-check__check"
+                    ><span data-icon="check" data-icon-size="10"></span
+                  ></span>
+                  <span>开启（默认关闭）</span>
+                </label>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label class="field-label" for="forensics-vision-base-url-input"
+                    >视觉端点地址（可选）</label
+                  >
+                  <input
+                    id="forensics-vision-base-url-input"
+                    class="input"
+                    type="text"
+                    placeholder="留空回退主 LLM 端点"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="forensics-vision-model-input"
+                    >视觉模型名（可选）</label
+                  >
+                  <input
+                    id="forensics-vision-model-input"
+                    class="input"
+                    type="text"
+                    placeholder="留空回退主 LLM 模型"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+              </div>
+              <p class="hint">
+                开启后会对论文数值做 seed
+                重放取证，证据分 A/B/C 三级（详见教程「数值取证说明」）；视觉端点仅用于光栅图兜底转录，留空则回退主
+                LLM（需支持视觉），此处不含密钥（密钥走凭据管理器）。复现包写入
+                reports/&lt;paper-id&gt;/forensics/。
+              </p>
+            </section>
           </div>
           <div class="modal-footer">
             <button id="settings-cancel-btn" type="button" class="btn btn--secondary">
@@ -679,6 +736,17 @@
               >
                 MinerU API配置教程
               </button>
+              <button
+                id="tutorial-tab-forensics"
+                type="button"
+                class="tutorial-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="tutorial-panel-forensics"
+                tabindex="-1"
+              >
+                数值取证说明
+              </button>
             </div>
 
             <div
@@ -788,6 +856,47 @@
               </ol>
               <p class="tutorial-note">
                 与 PaddleOCR 可互为替代；本工具默认 MinerU 为主、PaddleOCR 为备，可在设置中调整主备与降级策略。
+              </p>
+            </div>
+
+            <div
+              id="tutorial-panel-forensics"
+              class="tutorial-panel"
+              role="tabpanel"
+              aria-labelledby="tutorial-tab-forensics"
+              tabindex="0"
+              hidden
+            >
+              <p>
+                <strong>用途：</strong
+                >可选数值取证会对论文报告的数值做 seed
+                重放比对（用固定随机种子重新生成随机数序列，与论文数值逐点对照），给出内部审查证据包；它<b>默认关闭</b>，未在设置「数值取证（可选）」中开启时对审查流程零影响。
+              </p>
+              <p>
+                <strong>证据分级：</strong
+                ><b>A（铁证）</b>指有序精确吻合且证据量充足，附可独立重跑的复现包；<b>B（强线索）</b>指吻合长度或证据量较低，或来自光栅图/双通道部分一致，需人工复核；<b>C（弱线索）</b>仅记录在审查局限中，不作为问题条目。
+              </p>
+              <p class="tutorial-note">
+                <strong>措辞纪律：</strong
+                >取证结果只写「数值与生成器 X（seed=Y）输出精确吻合（巧合概率 &lt; 2⁻ⁿ
+                bits）」这类表述，<b>不写「造假」</b>；若论文已披露模拟/合成数据（simulation/synthetic/jitter/seed
+                等），会先降级为「已披露，不告警」，最终结论仍需人工判断。
+              </p>
+              <p>
+                <strong>复现包位置：</strong
+                >取证复现包写入
+                <span class="tutorial-url">reports/&lt;paper-id&gt;/forensics/</span>
+                （含 replay.py、compare.csv 等），可独立重跑核对。
+              </p>
+              <p>
+                <strong>视觉端点：</strong
+                >设置中的视觉端点地址与模型名均为可选；<b>留空即回退主 LLM 端点/模型</b>（需主模型支持视觉）。若两者均不可用，光栅图兜底转录通道会自动禁用并在报告中说明，不影响补充材料、文本层与矢量通道。
+              </p>
+              <p>
+                <strong>高级项：</strong
+                >seed 预算（seed_budget）、单篇时间预算（time_budget_s）、视觉最大页数（max_pages）等参数不在桌面界面提供，可用
+                CLI 配置：
+                <span class="tutorial-url">paper-review config set forensics.seed_budget &lt;值&gt;</span>、<span class="tutorial-url">paper-review config set forensics.time_budget_s &lt;值&gt;</span>、<span class="tutorial-url">paper-review config set forensics.vision.max_pages &lt;值&gt;</span>。
               </p>
             </div>
 

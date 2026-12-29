@@ -123,6 +123,12 @@ pub struct Settings {
     #[serde(default = "default_vision_dpi")]
     pub vision_dpi: u32,
     #[serde(default)]
+    pub forensics_enabled: bool,
+    #[serde(default)]
+    pub forensics_vision_base_url: String,
+    #[serde(default)]
+    pub forensics_vision_model: String,
+    #[serde(default)]
     pub cert_installed: bool,
 }
 
@@ -138,6 +144,9 @@ impl Default for Settings {
             ocr: OcrConfig::default(),
             vision_enabled: true,
             vision_dpi: DEFAULT_VISION_DPI,
+            forensics_enabled: false,
+            forensics_vision_base_url: String::new(),
+            forensics_vision_model: String::new(),
             cert_installed: false,
         }
     }
@@ -247,6 +256,9 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let ocr = normalize_ocr(settings.ocr);
     let vision_enabled = settings.vision_enabled;
     let vision_dpi = normalize_vision_dpi(settings.vision_dpi);
+    let forensics_enabled = settings.forensics_enabled;
+    let forensics_vision_base_url = settings.forensics_vision_base_url.trim().to_string();
+    let forensics_vision_model = settings.forensics_vision_model.trim().to_string();
     let cert_installed = settings.cert_installed;
 
     let mut models: Vec<ModelEntry> = Vec::new();
@@ -313,6 +325,9 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         ocr,
         vision_enabled,
         vision_dpi,
+        forensics_enabled,
+        forensics_vision_base_url,
+        forensics_vision_model,
         cert_installed,
     })
 }
@@ -339,6 +354,9 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         ocr: OcrConfig::default(),
         vision_enabled: true,
         vision_dpi: DEFAULT_VISION_DPI,
+        forensics_enabled: false,
+        forensics_vision_base_url: String::new(),
+        forensics_vision_model: String::new(),
         cert_installed: false,
     }
 }
@@ -576,6 +594,9 @@ mod tests {
         assert_eq!(defaults.ocr.paddleocr.model, "");
         assert!(defaults.vision_enabled);
         assert_eq!(defaults.vision_dpi, 150);
+        assert!(!defaults.forensics_enabled);
+        assert_eq!(defaults.forensics_vision_base_url, "");
+        assert_eq!(defaults.forensics_vision_model, "");
         assert!(!defaults.cert_installed);
     }
 
@@ -608,6 +629,9 @@ mod tests {
             },
             vision_enabled: false,
             vision_dpi: 200,
+            forensics_enabled: true,
+            forensics_vision_base_url: "https://vision.example/v1".to_string(),
+            forensics_vision_model: "vision-model".to_string(),
             cert_installed: true,
         };
         let saved = save_settings_to(&path, &settings).expect("save settings");
@@ -705,6 +729,9 @@ mod tests {
         assert_eq!(migrated.ocr, OcrConfig::default());
         assert!(migrated.vision_enabled);
         assert_eq!(migrated.vision_dpi, 150);
+        assert!(!migrated.forensics_enabled);
+        assert_eq!(migrated.forensics_vision_base_url, "");
+        assert_eq!(migrated.forensics_vision_model, "");
         assert!(!migrated.cert_installed);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -744,6 +771,9 @@ mod tests {
         assert_eq!(loaded.ocr, OcrConfig::default());
         assert!(loaded.vision_enabled);
         assert_eq!(loaded.vision_dpi, 150);
+        assert!(!loaded.forensics_enabled);
+        assert_eq!(loaded.forensics_vision_base_url, "");
+        assert_eq!(loaded.forensics_vision_model, "");
         assert!(!loaded.cert_installed);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -776,6 +806,56 @@ mod tests {
         assert_eq!(loaded.selected_model, "model-a");
         assert!(loaded.vision_enabled);
         assert_eq!(loaded.vision_dpi, 150);
+        assert!(!loaded.forensics_enabled);
+        assert_eq!(loaded.forensics_vision_base_url, "");
+        assert_eq!(loaded.forensics_vision_model, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_trims_forensics_vision_fields_and_keeps_toggle() {
+        let settings = Settings {
+            forensics_enabled: true,
+            forensics_vision_base_url: "  https://vision.example/v1  ".to_string(),
+            forensics_vision_model: "  vision-model  ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(settings).expect("validate");
+        assert!(normalized.forensics_enabled);
+        assert_eq!(
+            normalized.forensics_vision_base_url,
+            "https://vision.example/v1"
+        );
+        assert_eq!(normalized.forensics_vision_model, "vision-model");
+
+        let blank = Settings {
+            forensics_vision_base_url: "   ".to_string(),
+            forensics_vision_model: "  ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(blank).expect("validate");
+        assert!(!normalized.forensics_enabled);
+        assert_eq!(normalized.forensics_vision_base_url, "");
+        assert_eq!(normalized.forensics_vision_model, "");
+    }
+
+    #[test]
+    fn load_settings_without_forensics_fields_keeps_disabled() {
+        let dir = temp_dir("no-forensics");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let old_json = r#"{
+            "base_url": "https://old.example/v1",
+            "api_key": "sk-test-old-secret",
+            "vision_enabled": true,
+            "vision_dpi": 150,
+            "cert_installed": false
+        }"#;
+        write_plain_settings(&path, old_json);
+
+        let loaded = load_settings_from(&path).expect("load old settings");
+        assert!(!loaded.forensics_enabled);
+        assert_eq!(loaded.forensics_vision_base_url, "");
+        assert_eq!(loaded.forensics_vision_model, "");
         let _ = fs::remove_dir_all(&dir);
     }
 
