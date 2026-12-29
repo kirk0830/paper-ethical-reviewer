@@ -1,6 +1,6 @@
 # TASK-029: 前端——工作进度带紧凑化（标题步骤同行）+ 运行指标移入提示卡固定高度滚动
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-026（提示卡/门控基线）、TASK-028（同改 index.html，须 028 落地后派发）
 - 设计依据：`docs/adr/0013-progress-band-compact-tips-scroll.md`（权威）；ADR-0007 令牌
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -52,6 +52,10 @@ build/cargo/fmt ✓；工作进度带一行（标题+步骤）、无 details/run
 
 完成事项、文件清单、命令数字、假设与待决（固定高度值）、未验证 GUI 项。
 
+## 用户细化反馈（2026-12-29，交付后、验收前）
+
+用户目检 dev 预览后指出：「提示」板块高度太高（15rem/240px），把整个左列撑出了滚动条。要求：① 左列自身的固定高度+滚动条机制**保留**（用户认可）；② 「提示」卡正文给**更矮的固定高度+内部滚动条**。→ 本卡按原契约验收，高度矮化另派 TASK-029-fix（ADR-0013 §2 已补细化条款）。
+
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：`npm run build` ✓（tsc strict + vite 295ms）、`cargo fmt --check` ✓、`cargo test` **40 passed** ✓；git 范围仅 desktop/index.html、src/main.ts、src/style.css ✓。**内置浏览器几何实测**（localhost:1420，innerH=1209）：进度带高 74px、子元素仅 H2#status-title+OL#steps、标题与步骤 centerY 均 1123（同行）✓；#run-progress 已移除 ✓；dl#details 已在 .tips-body 内 ✓；.tips-body 固定 240px、overflow-y:auto ✓；空闲占位可见 ✓。**运行态模拟**（注入 10 行指标）：左列溢出 9px（出现滚动条，即用户反馈点）；高度扫描 240→96px：≤200px 时左列溢出归零。**用户细化反馈**（见上节）另派 TASK-029-fix 矮化至 8rem/128px，本卡按原契约（15rem 为卡默认）验收。提交：<hash 待回填>。

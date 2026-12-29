@@ -52,7 +52,6 @@ const reviewBtn = byId<HTMLButtonElement>('review-btn');
 const extractBtn = byId<HTMLButtonElement>('extract-btn');
 const cancelBtn = byId<HTMLButtonElement>('cancel-btn');
 
-const runProgress = byId<HTMLDivElement>('run-progress');
 const stepsEl = byId<HTMLOListElement>('steps');
 const detailsEl = byId<HTMLDListElement>('details');
 const statusLine = byId<HTMLParagraphElement>('status-line');
@@ -253,10 +252,14 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+function updateTipsPlaceholder(): void {
+  tipsPlaceholder.hidden = !statusLine.hidden || !detailsEl.hidden;
+}
+
 function setStatusLine(text: string): void {
   statusLine.textContent = text;
   statusLine.hidden = text.length === 0;
-  tipsPlaceholder.hidden = text.length > 0;
+  updateTipsPlaceholder();
 }
 
 function formatEventDetail(payload: RunEventPayload): string {
@@ -577,6 +580,7 @@ function renderDetails(): void {
     count += 1;
   }
   detailsEl.hidden = count === 0;
+  updateTipsPlaceholder();
 }
 
 function clearPerPaperDetails(): void {
@@ -650,7 +654,6 @@ function updateActionButtons(): void {
 
 function setRunning(value: boolean): void {
   running = value;
-  runProgress.hidden = !value;
   updateGlobalStatus();
   updateActionButtons();
 }

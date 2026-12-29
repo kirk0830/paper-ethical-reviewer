@@ -21,7 +21,8 @@
 ### 2. 运行指标移入提示卡 + 固定高度滚动（修订 ADR-0012 §1）
 
 - `#details`（dl）移入提示卡正文 `.tips-body`，与 `#status-line` 并列。
-- `.tips-body` **固定高度**（如 15rem/240px）+ `overflow-y:auto`：内容不足留空、超高出滚动条，**不随内容膨胀**，消除板块抖动。
+- `.tips-body` **固定高度** + `overflow-y:auto`：内容不足留空、超高出滚动条，**不随内容膨胀**，消除板块抖动。
+- **高度细化（用户 2026-12-29 二次反馈，TASK-029-fix）**：15rem/240px 过高，把整个左列撑出滚动条。提示卡正文固定高度应**矮化**（目标约 8rem/128px，以常规窗口高度下左列不出现滚动条为准，实测微调）；**左列自身的固定高度+滚动条机制保留**（用户认可）。即两层滚动：提示卡正文内部滚动为主，左列滚动兜底。
 - 占位 `#tips-placeholder` 显隐逻辑扩展：status-line 与 details **均空**时显示占位；任一有内容则隐藏占位（新增 updateTipsPlaceholder 助手，setStatusLine/renderDetails 调用）。
 - 提示卡标题「提示」不变；details 样式（.details/.detail）沿用。
 

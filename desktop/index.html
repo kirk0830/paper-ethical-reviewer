@@ -96,16 +96,19 @@
 
           <section class="card tips-card" aria-labelledby="tips-title">
             <h2 class="card__title" id="tips-title">提示</h2>
-            <p id="tips-placeholder" class="hint tips-placeholder">
-              运行进度、错误与操作提示将显示在此。
-            </p>
-            <p
-              id="status-line"
-              class="status-line"
-              role="status"
-              aria-live="polite"
-              hidden
-            ></p>
+            <div class="tips-body">
+              <p id="tips-placeholder" class="hint tips-placeholder">
+                运行进度、错误与操作提示将显示在此。
+              </p>
+              <p
+                id="status-line"
+                class="status-line"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></p>
+              <dl id="details" class="details" hidden></dl>
+            </div>
           </section>
 
           <div class="actions" role="group" aria-label="运行操作">
@@ -218,9 +221,6 @@
 
       <section class="progress-band" aria-labelledby="status-title">
         <h2 class="card__title" id="status-title">工作进度</h2>
-        <div id="run-progress" class="progress" hidden>
-          <div class="progress__bar"></div>
-        </div>
         <ol class="steps" id="steps" aria-label="运行步骤">
           <li class="step" data-step="extract" data-state="pending">
             <span class="step__label">文本抽取</span>
@@ -235,7 +235,6 @@
             <span class="step__dot"></span>
           </li>
         </ol>
-        <dl id="details" class="details" hidden></dl>
       </section>
 
       <div

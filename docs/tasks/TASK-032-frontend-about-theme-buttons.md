@@ -1,7 +1,7 @@
 # TASK-032: 前端关于模态 + topbar 三按钮（主题文案/关于/设置）
 
-- 状态：Pending（待 TASK-029 验收后派发，同文件串行）
-- 依赖：TASK-029（desktop/index.html、main.ts、style.css 刚被其修改，须基于验收后状态）
+- 状态：Pending（待 TASK-029-fix 验收后派发，同文件串行）
+- 依赖：TASK-029-fix（desktop/index.html、main.ts、style.css 刚被 029/029-fix 修改，须基于验收后状态）
 - 设计依据：`docs/adr/0014-release-engineering-about-page.md` §4（权威，修订 ADR-0007 topbar）
 - 工作目录：`E:\paper-ethical-reviewer`
 

@@ -52,9 +52,10 @@
 | [TASK-026](TASK-026-frontend-tips-panel-gating.md) | 前端：提示板块独立承载消息栏 + 运行按钮就绪门控（ADR-0012） | TASK-020、023 | Accepted |
 | [TASK-027](TASK-027-forensics-config-discover.md) | 取证配置与发现接入（ForensicsConfig + CLI/env + discover SI 数据文件） | TASK-024、025 | Accepted |
 | [TASK-028](TASK-028-forensics-pipeline-stage.md) | 取证 pipeline stage 编排（acquire→重放→披露→分级→issues + 复现包 + 改 PDF 提示） | TASK-021~027 | Accepted |
-| [TASK-029](TASK-029-frontend-progress-compact-tips-scroll.md) | 前端：工作进度紧凑（标题步骤同行）+ 指标移入提示卡固定高度滚动（ADR-0013） | TASK-026、028 | In Progress |
+| [TASK-029](TASK-029-frontend-progress-compact-tips-scroll.md) | 前端：工作进度紧凑（标题步骤同行）+ 指标移入提示卡固定高度滚动（ADR-0013） | TASK-026、028 | Accepted |
+| [TASK-029-fix](TASK-029-fix-frontend-tips-height.md) | 前端小修：提示卡正文矮化 15rem→8rem，左列滚动保留（用户二次反馈） | TASK-029 | In Progress |
 | [TASK-030](TASK-030-release-foundation-license-readme-packaging.md) | 发布基础：PolyForm Noncommercial 许可 + README + PyInstaller sidecar 打包 + 构建脚本/build.md（ADR-0014，与 029 并行） | TASK-012 | In Progress |
 | [TASK-031](TASK-031-github-release-workflow.md) | GitHub release workflow（tag v* → windows NSIS → Releases，ADR-0014） | TASK-030 | Pending |
-| [TASK-032](TASK-032-frontend-about-theme-buttons.md) | 前端：关于模态 + topbar 三按钮（主题文案/关于/设置，ADR-0014） | TASK-029 | Pending |
+| [TASK-032](TASK-032-frontend-about-theme-buttons.md) | 前端：关于模态 + topbar 三按钮（主题文案/关于/设置，ADR-0014） | TASK-029-fix | Pending |
 | [TASK-033](TASK-033-forensics-vlm-fallback.md) | 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级，ADR-0011） | TASK-028 | Pending |
 | [TASK-034](TASK-034-desktop-forensics-ui.md) | 桌面壳取证 UI（启用开关、视觉配置、证据展示，ADR-0011） | TASK-032、033 | Pending |
