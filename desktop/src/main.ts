@@ -56,6 +56,7 @@ const runProgress = byId<HTMLDivElement>('run-progress');
 const stepsEl = byId<HTMLOListElement>('steps');
 const detailsEl = byId<HTMLDListElement>('details');
 const statusLine = byId<HTMLParagraphElement>('status-line');
+const tipsPlaceholder = byId<HTMLParagraphElement>('tips-placeholder');
 
 const tabReport = byId<HTMLButtonElement>('tab-report');
 const tabLog = byId<HTMLButtonElement>('tab-log');
@@ -255,6 +256,7 @@ function errorMessage(error: unknown): string {
 function setStatusLine(text: string): void {
   statusLine.textContent = text;
   statusLine.hidden = text.length === 0;
+  tipsPlaceholder.hidden = text.length > 0;
 }
 
 function formatEventDetail(payload: RunEventPayload): string {
@@ -444,6 +446,7 @@ async function refreshSettings(): Promise<void> {
   currentSettings = settings;
   renderHomeControls();
   updateGlobalStatus();
+  updateActionButtons();
 }
 
 function persistSelection(): void {
@@ -627,13 +630,29 @@ function hideReport(): void {
   currentReportDir = '';
 }
 
+function updateActionButtons(): void {
+  const path = pathInput.value.trim();
+  const hasPath = path.length > 0;
+  const isPdf = hasPath && path.toLowerCase().endsWith('.pdf');
+  const configured =
+    currentSettings !== null &&
+    currentSettings.base_url.trim() !== '' &&
+    currentSettings.api_key.trim() !== '' &&
+    currentSettings.models.length > 0;
+  reviewBtn.disabled = running || !hasPath || !configured;
+  extractBtn.disabled = running || !isPdf;
+  cancelBtn.disabled = !running;
+  reviewBtn.title =
+    reviewBtn.disabled && !running ? '需先选择路径并配置模型' : '';
+  extractBtn.title =
+    extractBtn.disabled && !running ? '仅解析文本需要单个 PDF 文件' : '';
+}
+
 function setRunning(value: boolean): void {
   running = value;
-  reviewBtn.disabled = value;
-  extractBtn.disabled = value;
-  cancelBtn.disabled = !value;
   runProgress.hidden = !value;
   updateGlobalStatus();
+  updateActionButtons();
 }
 
 // ---------- Log console ----------
@@ -1348,6 +1367,7 @@ function applySettingsToModal(settings: Settings): void {
   applyCertState(settings);
   renderHomeControls();
   updateGlobalStatus();
+  updateActionButtons();
 }
 
 function buildSettingsFromModal(): Settings {
@@ -1565,6 +1585,7 @@ function wireEvents(): void {
   pathInput.addEventListener('input', () => {
     clearPathError();
     clearRunOutcome();
+    updateActionButtons();
   });
 
   browseFileBtn.addEventListener('click', () => {
@@ -1578,6 +1599,7 @@ function wireEvents(): void {
           pathInput.value = selected;
           clearPathError();
           clearRunOutcome();
+          updateActionButtons();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件对话框失败：${errorMessage(error)}`);
@@ -1596,6 +1618,7 @@ function wireEvents(): void {
           pathInput.value = selected;
           clearPathError();
           clearRunOutcome();
+          updateActionButtons();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件夹对话框失败：${errorMessage(error)}`);

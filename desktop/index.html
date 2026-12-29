@@ -94,6 +94,20 @@
             </p>
           </section>
 
+          <section class="card tips-card" aria-labelledby="tips-title">
+            <h2 class="card__title" id="tips-title">提示</h2>
+            <p id="tips-placeholder" class="hint tips-placeholder">
+              运行进度、错误与操作提示将显示在此。
+            </p>
+            <p
+              id="status-line"
+              class="status-line"
+              role="status"
+              aria-live="polite"
+              hidden
+            ></p>
+          </section>
+
           <div class="actions" role="group" aria-label="运行操作">
             <button id="review-btn" type="button" class="btn btn--primary action-main">
               <span data-icon="play"></span><span>开始审查</span>
@@ -222,13 +236,6 @@
           </li>
         </ol>
         <dl id="details" class="details" hidden></dl>
-        <p
-          id="status-line"
-          class="status-line"
-          role="status"
-          aria-live="polite"
-          hidden
-        ></p>
       </section>
 
       <div
