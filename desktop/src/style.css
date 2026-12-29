@@ -118,7 +118,7 @@ select {
 
 #app {
   display: grid;
-  grid-template-rows: 56px 1fr auto;
+  grid-template-rows: 56px 1fr auto auto;
   height: 100vh;
   overflow: hidden;
 }
@@ -200,13 +200,6 @@ select {
   border-radius: var(--radius-panel);
 }
 
-.card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
 .card__title {
   display: flex;
   align-items: center;
@@ -220,10 +213,6 @@ select {
 .card__title > span[data-icon] {
   display: inline-flex;
   color: var(--text-secondary);
-}
-
-.card__title-plain {
-  display: inline-flex;
 }
 
 .field {
@@ -433,8 +422,9 @@ select {
   opacity: 0.4;
 }
 
-.actions {
+.sidebar .actions {
   flex-wrap: wrap;
+  margin-top: auto;
 }
 
 .actions .action-main {
@@ -442,59 +432,17 @@ select {
   min-width: 140px;
 }
 
-/* ---------- Status card ---------- */
+/* ---------- Progress band ---------- */
 
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: 999px;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.status-badge__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: currentColor;
-}
-
-.status-badge__icon {
-  display: inline-flex;
-  align-items: center;
-}
-
-.status-badge--idle {
-  background-color: var(--surface-tint);
-  color: var(--text-secondary);
-}
-
-.status-badge--running {
-  background-color: var(--surface-tint);
-  color: var(--accent);
-}
-
-.status-badge--running .status-badge__dot {
-  animation: pulse 1.4s ease-in-out infinite;
-}
-
-.status-badge--done {
-  background-color: var(--success-bg);
-  color: var(--success);
-}
-
-.status-badge--failed {
-  background-color: var(--danger-bg);
-  color: var(--danger);
-}
-
-.status-badge--cancelled {
-  background-color: var(--warning-bg);
-  color: var(--warning);
+.progress-band {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0 var(--space-5) var(--space-4);
+  padding: var(--space-4);
+  background-color: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-panel);
 }
 
 .progress {
@@ -513,22 +461,47 @@ select {
 }
 
 .steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  display: flex;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .step {
+  position: relative;
   display: flex;
+  flex: 1;
+  flex-direction: column;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
   font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
+}
+
+.step::before,
+.step::after {
+  content: "";
+  position: absolute;
+  bottom: 7px;
+  height: 2px;
+  background-color: var(--separator);
+}
+
+.step::before {
+  left: 0;
+  right: calc(50% + 9px);
+}
+
+.step::after {
+  left: calc(50% + 9px);
+  right: 0;
+}
+
+.step:first-child::before,
+.step:last-child::after {
+  content: none;
 }
 
 .step__dot {
@@ -540,10 +513,14 @@ select {
   height: 16px;
   border-radius: 50%;
   border: 1.5px solid var(--separator);
+  background-color: var(--surface);
   color: var(--text-secondary);
 }
 
 .step__label {
+  width: 100%;
+  padding: 0 var(--space-1);
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1413,9 +1390,10 @@ select {
 
 .statusbar {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   min-width: 0;
   padding: 8px 24px;
   background-color: var(--surface);
@@ -1560,13 +1538,26 @@ select {
 @media (max-width: 979px) {
   #app {
     overflow: auto;
-    grid-template-rows: 56px auto auto;
+    grid-template-rows: 56px auto auto auto;
     height: auto;
     min-height: 100vh;
   }
 
   .statusbar {
+    flex-wrap: wrap;
     padding: 8px var(--space-4);
+  }
+
+  .statusbar__credit {
+    margin-left: auto;
+  }
+
+  .progress-band {
+    margin: 0 var(--space-4) var(--space-4);
+  }
+
+  .step {
+    font-size: 11px;
   }
 
   .workspace {
@@ -1605,7 +1596,6 @@ select {
     opacity: 0.6;
   }
 
-  .status-badge--running .status-badge__dot,
   .step[data-state="active"] .step__dot {
     animation: none;
   }

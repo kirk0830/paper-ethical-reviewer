@@ -43,3 +43,4 @@
 | [TASK-017](TASK-017-cli-certificate-ocr-overrides.md) | CLI：可移植证书导出/inspect + OCR 会话环境变量覆盖 | TASK-011、014 | Accepted |
 | [TASK-018](TASK-018-rust-cert-ocr-settings.md) | Rust：证书导入/卸载、OCR 设置字段与注入、去 hardcode | TASK-017 | Accepted |
 | [TASK-019](TASK-019-frontend-ocr-cert-tutorials.md) | 前端：OCR 节、证书导入/卸载锁定、API 教程三 tab | TASK-018 | Accepted |
+| [TASK-020](TASK-020-workspace-layout-progress-band.md) | 前端布局：状态灯左下、左栏重排、全宽工作进度地铁步骤带、去冗余就绪 | TASK-019 | Accepted |

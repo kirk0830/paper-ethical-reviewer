@@ -27,7 +27,6 @@ const MAX_LOG_LINES = 5000;
 const STICK_THRESHOLD = 40;
 
 type Theme = 'light' | 'dark';
-type RunBadge = 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
 type StepName = 'extract' | 'llm' | 'report';
 type StepState = 'pending' | 'active' | 'done' | 'error' | 'skip';
 type RunKind = 'review' | 'extract';
@@ -53,7 +52,6 @@ const reviewBtn = byId<HTMLButtonElement>('review-btn');
 const extractBtn = byId<HTMLButtonElement>('extract-btn');
 const cancelBtn = byId<HTMLButtonElement>('cancel-btn');
 
-const statusBadge = byId<HTMLSpanElement>('status-badge');
 const runProgress = byId<HTMLDivElement>('run-progress');
 const stepsEl = byId<HTMLOListElement>('steps');
 const detailsEl = byId<HTMLDListElement>('details');
@@ -256,6 +254,7 @@ function errorMessage(error: unknown): string {
 
 function setStatusLine(text: string): void {
   statusLine.textContent = text;
+  statusLine.hidden = text.length === 0;
 }
 
 function formatEventDetail(payload: RunEventPayload): string {
@@ -483,37 +482,7 @@ function clearPathError(): void {
   pathInput.removeAttribute('aria-invalid');
 }
 
-// ---------- Status badge / steps / details ----------
-
-const BADGE_TEXT: Record<RunBadge, string> = {
-  idle: '就绪',
-  running: '运行中',
-  done: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-};
-
-const BADGE_ICON: Partial<Record<RunBadge, IconName>> = {
-  done: 'check',
-  failed: 'alert',
-  cancelled: 'ban',
-};
-
-function setBadge(kind: RunBadge): void {
-  statusBadge.className = `status-badge status-badge--${kind}`;
-  const lead = document.createElement('span');
-  const badgeIcon = BADGE_ICON[kind];
-  if (badgeIcon === undefined) {
-    lead.className = 'status-badge__dot';
-  } else {
-    lead.className = 'status-badge__icon';
-    lead.innerHTML = icon(badgeIcon, 12);
-  }
-  const text = document.createElement('span');
-  text.className = 'status-badge__text';
-  text.textContent = BADGE_TEXT[kind];
-  statusBadge.replaceChildren(lead, text);
-}
+// ---------- Progress band / steps / details ----------
 
 function stepElement(name: StepName): HTMLLIElement {
   const element = stepsEl.querySelector<HTMLLIElement>(
@@ -818,7 +787,6 @@ async function startRun(kind: RunKind): Promise<void> {
   runDetails = {};
   resetSteps(kind);
   renderDetails();
-  setBadge('running');
   hideReport();
   setRunning(true);
   startElapsed();
@@ -834,7 +802,6 @@ async function startRun(kind: RunKind): Promise<void> {
   } catch (error) {
     setRunning(false);
     stopElapsed();
-    setBadge('failed');
     const message = errorMessage(error);
     lastRunError = `启动失败：${message}`;
     lastRunSucceeded = false;
@@ -873,7 +840,6 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       if (runKind === 'review') {
         clearPerPaperDetails();
         resetSteps('review');
-        setBadge('running');
       }
       runDetails.paper = paperId;
       renderDetails();
@@ -953,7 +919,6 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       const paperId = String(payload.paper_id ?? '');
       const error = String(payload.error ?? '');
       markActiveStepError();
-      setBadge('failed');
       runDetails.paper = paperId;
       renderDetails();
       lastRunError = `论文处理失败：${paperId}：${error}`;
@@ -968,12 +933,6 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       runFinishedSeen = true;
       stopElapsed();
       finalizeSteps(failed, cancelled);
-      const state: RunBadge = cancelled
-        ? 'cancelled'
-        : failed > 0
-          ? 'failed'
-          : 'done';
-      setBadge(state);
       const suffix = cancelled ? '（已取消）' : '';
       setStatusLine(`运行结束：成功 ${ok} 篇，失败 ${failed} 篇${suffix}`);
       if (cancelled) {
@@ -1007,13 +966,6 @@ function handleRunExit(payload: RunExitPayload): void {
   setStatusLine(`进程已退出：退出码 ${payload.code}${cancelledText}`);
   if (!runFinishedSeen) {
     finalizeSteps(payload.code === 0 ? 0 : 1, payload.cancelled);
-    if (payload.cancelled) {
-      setBadge('cancelled');
-    } else if (payload.code === 0) {
-      setBadge('done');
-    } else {
-      setBadge('failed');
-    }
   }
   if (payload.cancelled) {
     lastRunError = '';
@@ -1910,12 +1862,11 @@ async function init(): Promise<void> {
   updateApiKeyToggle();
   activateTutorialTab(0);
   logEmpty.hidden = false;
-  setBadge('idle');
   resetSteps('review');
   setRunning(false);
   wireEvents();
   await setupListeners();
-  setStatusLine('就绪');
+  setStatusLine('');
   updateGlobalStatus();
   try {
     await refreshSettings();

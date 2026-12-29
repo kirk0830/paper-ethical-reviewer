@@ -28,29 +28,6 @@
 
       <main class="workspace">
         <aside class="sidebar">
-          <section class="card" aria-labelledby="model-params-title">
-            <h2 class="card__title" id="model-params-title">
-              <span data-icon="sliders"></span><span>模型与参数</span>
-            </h2>
-            <div class="field">
-              <label class="field-label" for="home-model-select">模型</label>
-              <select id="home-model-select" class="select"></select>
-            </div>
-            <div class="field">
-              <label class="field-label" for="home-effort-select">思考强度</label>
-              <select id="home-effort-select" class="select"></select>
-            </div>
-            <div class="field">
-              <label class="field-label" for="home-context-select"
-                >上下文窗口</label
-              >
-              <select id="home-context-select" class="select"></select>
-            </div>
-            <p id="home-model-hint" class="hint" hidden>
-              尚未配置模型：请在设置中导入证书或添加模型。
-            </p>
-          </section>
-
           <section class="card" aria-labelledby="input-title">
             <h2 class="card__title" id="input-title">
               <span data-icon="file"></span><span>论文输入</span>
@@ -91,6 +68,29 @@
             </p>
           </section>
 
+          <section class="card" aria-labelledby="model-params-title">
+            <h2 class="card__title" id="model-params-title">
+              <span data-icon="sliders"></span><span>模型与参数</span>
+            </h2>
+            <div class="field">
+              <label class="field-label" for="home-model-select">模型</label>
+              <select id="home-model-select" class="select"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="home-effort-select">思考强度</label>
+              <select id="home-effort-select" class="select"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="home-context-select"
+                >上下文窗口</label
+              >
+              <select id="home-context-select" class="select"></select>
+            </div>
+            <p id="home-model-hint" class="hint" hidden>
+              尚未配置模型：请在设置中导入证书或添加模型。
+            </p>
+          </section>
+
           <div class="actions" role="group" aria-label="运行操作">
             <button id="review-btn" type="button" class="btn btn--primary action-main">
               <span data-icon="play"></span><span>开始审查</span>
@@ -107,43 +107,6 @@
               <span data-icon="stop"></span><span>取消</span>
             </button>
           </div>
-
-          <section class="card status-card" aria-labelledby="status-title">
-            <div class="card__head">
-              <h2 class="card__title" id="status-title">
-                <span class="card__title-plain">运行状态</span>
-              </h2>
-              <span
-                id="status-badge"
-                class="status-badge status-badge--idle"
-                role="status"
-              >
-                <span class="status-badge__dot"></span>
-                <span class="status-badge__text">就绪</span>
-              </span>
-            </div>
-            <div id="run-progress" class="progress" hidden>
-              <div class="progress__bar"></div>
-            </div>
-            <ol class="steps" id="steps" aria-label="运行步骤">
-              <li class="step" data-step="extract" data-state="pending">
-                <span class="step__dot"></span>
-                <span class="step__label">文本抽取</span>
-              </li>
-              <li class="step" data-step="llm" data-state="pending">
-                <span class="step__dot"></span>
-                <span class="step__label">模型审查</span>
-              </li>
-              <li class="step" data-step="report" data-state="pending">
-                <span class="step__dot"></span>
-                <span class="step__label">报告生成</span>
-              </li>
-            </ol>
-            <dl id="details" class="details" hidden></dl>
-            <p id="status-line" class="status-line" role="status" aria-live="polite">
-              就绪
-            </p>
-          </section>
         </aside>
 
         <section class="panel" aria-label="输出视图">
@@ -235,6 +198,35 @@
           </div>
         </section>
       </main>
+
+      <section class="progress-band" aria-labelledby="status-title">
+        <h2 class="card__title" id="status-title">工作进度</h2>
+        <div id="run-progress" class="progress" hidden>
+          <div class="progress__bar"></div>
+        </div>
+        <ol class="steps" id="steps" aria-label="运行步骤">
+          <li class="step" data-step="extract" data-state="pending">
+            <span class="step__label">文本抽取</span>
+            <span class="step__dot"></span>
+          </li>
+          <li class="step" data-step="llm" data-state="pending">
+            <span class="step__label">模型审查</span>
+            <span class="step__dot"></span>
+          </li>
+          <li class="step" data-step="report" data-state="pending">
+            <span class="step__label">报告生成</span>
+            <span class="step__dot"></span>
+          </li>
+        </ol>
+        <dl id="details" class="details" hidden></dl>
+        <p
+          id="status-line"
+          class="status-line"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+      </section>
 
       <div
         id="settings-modal"
