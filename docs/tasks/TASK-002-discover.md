@@ -1,6 +1,6 @@
 # TASK-002: 输入发现与分组（discover.py）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-001（包骨架与 pixi 环境）
 - 设计依据：`docs/design.md` §3；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -84,3 +84,7 @@ def discover_papers(paths: Sequence[Path], batch: bool = False) -> list[PaperSpe
 ## 交付报告格式（≤ 300 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（15 files）、`pytest -q` 124 passed；逐行审阅 `discover.py` 对照分组/角色/去重/paper-id 规则一致。接受的假设：多文件输入按参数顺序且忽略 `--batch`；批处理子目录仅取直接 PDF；英文 SI 词以 ASCII 字母数字为边界。
