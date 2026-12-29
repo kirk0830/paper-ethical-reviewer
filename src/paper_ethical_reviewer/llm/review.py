@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -49,18 +50,24 @@ _RISK_ORDER: dict[RiskLevel, int] = {
 MERGE_SYSTEM_PROMPT = (
     "你是学术论文伦理审查助手。用户消息给出同一篇论文分段审查得到的多个"
     "部分结果（JSON 数组）。请合并为一个结果：\n"
-    "1. 只合并去重，不得新增任何问题或证据，不得编造引文。\n"
+    "1. 只合并去重，不得新增任何问题或证据，不得编造引文；唯一例外是"
+    "跨批矛盾核对：不同批 findings 对同一数值、图注、单位或结论相互"
+    "矛盾时，可合并或指出为一条问题，evidence 仅限各批已有证据或给定"
+    "文本。\n"
     "2. 重复问题只保留一条，保留其中最严重的 severity（critical > major "
     "> minor），evidence_grade 取更强等级（A > B > C > D）。\n"
     "3. 不得丢弃任何有效问题；每条问题保留其 evidence_grade。\n"
-    "4. limitations 取各部分并集去重（保持出现顺序），不得丢弃；须结合"
+    "4. 跨批矛盾核对：须对照用户消息中的全局上下文与各批结果，若不同"
+    "批之间对同一对象存在相互矛盾的数值、单位、图注或结论，必须在合并"
+    "结果中明确指出；不得因分批视野而忽略已有矛盾，也不得凭空编造。\n"
+    "5. limitations 取各部分并集去重（保持出现顺序），不得丢弃；须结合"
     "用户消息开头的分批覆盖信息以全篇视角调和：若各批页集并集已覆盖"
     "全部页面，不得保留「仅部分页面」「未提供全文」「无法全文一致性"
     "核查」等单批局部视角表述；仅当并集未覆盖全页或跨批结果确有不一致"
     "时，才可写「跨部分一致性受限」；真实材料与能力边界须如实保留。\n"
-    "5. 重新计算 verdict.risk_level（取各部分最高）与 verdict.summary"
+    "6. 重新计算 verdict.risk_level（取各部分最高）与 verdict.summary"
     "（中文总体结论）。\n"
-    "6. 只输出一个 JSON 对象，不得输出 JSON 以外的文字或代码块围栏，"
+    "7. 只输出一个 JSON 对象，不得输出 JSON 以外的文字或代码块围栏，"
     "结构严格为：\n"
     '{"verdict": {"risk_level": "high|medium|low|none", '
     '"summary": "总体结论（中文）"}, '
@@ -97,6 +104,8 @@ class ReviewMeta:
     raw_outputs: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
     image_batches: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    text_batches: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    global_context_chars: int = 0
 
     @property
     def image_count(self) -> int:
@@ -153,6 +162,43 @@ def _strip_fence(text: str) -> str:
     if body.lstrip().startswith("json"):
         body = body.lstrip()[4:]
     return body.strip()
+
+
+def _normalize_nested_batch_result(content: str) -> str | None:
+    """将批次输出中嵌套在 verdict 内的 issues/limitations 无损上移。
+
+    仅处理 ``{"verdict": {risk_level, summary, issues, limitations}}``
+    这一种批次常见结构，且不丢弃任何字段；其他畸形输出返回 None，
+    仍交给原有修复重试流程。
+
+    Args:
+        content: 模型返回的原始 content。
+
+    Returns:
+        规范化后的 JSON 字符串；不适用时为 None。
+    """
+    text = content.strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"verdict"}:
+        return None
+    verdict = data.get("verdict")
+    if not isinstance(verdict, dict):
+        return None
+    required = {"risk_level", "summary", "issues", "limitations"}
+    if not required <= set(verdict) or not set(verdict) <= required:
+        return None
+    normalized = {
+        "verdict": {
+            "risk_level": verdict["risk_level"],
+            "summary": verdict["summary"],
+        },
+        "issues": verdict["issues"],
+        "limitations": verdict["limitations"],
+    }
+    return json.dumps(normalized, ensure_ascii=False)
 
 
 def parse_review_json(content: str) -> ReviewResult:
@@ -382,6 +428,10 @@ class _RunState:
     image_batches: list[tuple[str, tuple[int, ...]]] = field(
         default_factory=list
     )
+    text_batches: list[tuple[str, tuple[int, ...]]] = field(
+        default_factory=list
+    )
+    global_context_chars: int = 0
 
     def record(self, response: LlmResponse) -> None:
         """记录一次成功的 LLM 调用。
@@ -414,6 +464,8 @@ class _RunState:
             raw_outputs=tuple(self.raw_outputs),
             warnings=tuple(self.warnings),
             image_batches=tuple(self.image_batches),
+            text_batches=tuple(self.text_batches),
+            global_context_chars=self.global_context_chars,
         )
 
     def record_image_batch(self, doc: PaperDocument) -> None:
@@ -616,6 +668,242 @@ def _format_page_ranges(pages: Sequence[int]) -> str:
     return "、".join(ranges)
 
 
+GLOBAL_CONTEXT_MAX_TOKENS = 1500
+_TITLE_MAX_CHARS = 200
+_ABSTRACT_MAX_CHARS = 700
+_HEADINGS_MAX_CHARS = 700
+_ANCHOR_LINE_RE = re.compile(r"^\s*<!--\s*page:\s*\d+\s*-->\s*$")
+_HEADING_LINE_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_ABSTRACT_HEADING_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\d+\.?\s*)?(?:abstract|摘要)\s*[:：]?\s*$",
+    re.IGNORECASE,
+)
+_ABSTRACT_INLINE_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\d+\.?\s*)?(?:abstract|摘要)\s*[:：]\s*(.+)$",
+    re.IGNORECASE,
+)
+_ROMAN_HEADING_RE = re.compile(
+    r"(?:^|\s)((?:[IVXLC]+)\.\s+[A-Z][A-Z0-9 ,\-]{2,60})"
+)
+_BACK_SECTION_RE = re.compile(
+    r"^(?:APPENDIX(?:\s+[A-Z0-9]+)?|ACKNOWLEDGMENTS?|REFERENCES|"
+    r"SUPPLEMENTARY [A-Z ]{2,40})$"
+)
+_ABSTRACT_START_RE = re.compile(r"^(?:We|This|Here|In this|The present)\b")
+
+
+def _clean_inline(text: str) -> str:
+    """压缩空白为单空格并去除首尾空白。
+
+    Args:
+        text: 原始文本。
+
+    Returns:
+        规范化后的单行文本。
+    """
+    return " ".join(text.split())
+
+
+def _truncate_chars(text: str, limit: int) -> str:
+    """按字符数上限截断文本并追加省略号。
+
+    Args:
+        text: 原始文本。
+        limit: 最大字符数。
+
+    Returns:
+        不超过上限的文本。
+    """
+    if len(text) <= limit:
+        return text
+    return text[: max(limit - 1, 0)].rstrip() + "…"
+
+
+def _truncate_to_tokens(text: str, max_tokens: int) -> str:
+    """按 token 估算上限截断文本并追加省略号。
+
+    Args:
+        text: 原始文本。
+        max_tokens: 最大 token 估算值。
+
+    Returns:
+        估算 token 不超过上限的文本。
+    """
+    if estimate_tokens(text) <= max_tokens:
+        return text
+    budget = max(max_tokens - 1, 0)
+    tokens = 0.0
+    end = 0
+    for char in text:
+        weight = 0.25 if ord(char) < 128 else 1.0
+        if math.ceil(tokens + weight) > budget:
+            break
+        tokens += weight
+        end += 1
+    return text[:end].rstrip() + "…"
+
+
+def _extract_title(markdown: str) -> str:
+    """提取 Markdown 首标题（无标题行时取首个非空行）。
+
+    Args:
+        markdown: 含页码锚点的 Markdown 文本。
+
+    Returns:
+        截断后的标题文本；找不到时为空字符串。
+    """
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if not stripped or _ANCHOR_LINE_RE.match(stripped):
+            continue
+        match = _HEADING_LINE_RE.match(line)
+        text = match.group(1) if match else stripped
+        return _truncate_chars(_clean_inline(text), _TITLE_MAX_CHARS)
+    return ""
+
+
+def _collect_paragraph(lines: Sequence[str], start: int) -> str:
+    """从起始行收集连续段落文本，直到空行、标题或页码锚点。
+
+    Args:
+        lines: 文本行序列。
+        start: 起始行下标。
+
+    Returns:
+        规范化后的段落文本。
+    """
+    collected: list[str] = []
+    length = 0
+    for line in lines[start:]:
+        stripped = line.strip()
+        if not stripped:
+            if collected:
+                break
+            continue
+        if (
+            _ANCHOR_LINE_RE.match(stripped)
+            or _HEADING_LINE_RE.match(line)
+            or _ROMAN_HEADING_RE.search(stripped)
+        ):
+            break
+        collected.append(stripped)
+        length += len(stripped)
+        if length >= _ABSTRACT_MAX_CHARS * 2:
+            break
+    return _clean_inline(" ".join(collected))
+
+
+def _extract_abstract(markdown: str) -> str:
+    """提取摘要段（Abstract/摘要标题下首段，或首页首段兜底）。
+
+    Args:
+        markdown: 含页码锚点的 Markdown 文本。
+
+    Returns:
+        截断后的摘要文本；找不到时为空字符串。
+    """
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        inline = _ABSTRACT_INLINE_RE.match(line)
+        if inline:
+            return _truncate_chars(
+                _clean_inline(inline.group(1)), _ABSTRACT_MAX_CHARS
+            )
+        if _ABSTRACT_HEADING_RE.match(line.strip()):
+            paragraph = _collect_paragraph(lines, index + 1)
+            if paragraph:
+                return _truncate_chars(paragraph, _ABSTRACT_MAX_CHARS)
+    page_one_lines: list[str] = []
+    for line in lines:
+        if _ANCHOR_LINE_RE.match(line.strip()):
+            if page_one_lines:
+                break
+            continue
+        page_one_lines.append(line)
+    for index, line in enumerate(page_one_lines):
+        stripped = line.strip()
+        if len(stripped) >= 40 and _ABSTRACT_START_RE.match(stripped):
+            paragraph = _collect_paragraph(page_one_lines, index)
+            if paragraph:
+                return _truncate_chars(paragraph, _ABSTRACT_MAX_CHARS)
+    return ""
+
+
+def _extract_headings(markdown: str) -> list[str]:
+    """提取各级章节标题清单（Markdown 标题与常见文本标题回退）。
+
+    Args:
+        markdown: 含页码锚点的 Markdown 文本。
+
+    Returns:
+        去重保序的标题列表。
+    """
+    headings: list[str] = []
+    seen: set[str] = set()
+
+    def add(text: str) -> None:
+        cleaned = _truncate_chars(_clean_inline(text), 120)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            headings.append(cleaned)
+
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if not stripped or _ANCHOR_LINE_RE.match(stripped):
+            continue
+        match = _HEADING_LINE_RE.match(line)
+        if match:
+            add(match.group(1))
+            continue
+        if _BACK_SECTION_RE.fullmatch(stripped):
+            add(stripped)
+            continue
+        if len(stripped) > 120:
+            continue
+        for roman in _ROMAN_HEADING_RE.finditer(stripped):
+            candidate = _clean_inline(roman.group(1))
+            tokens = candidate.split()
+            if len(tokens) >= 2 and any(
+                len(token) >= 3 for token in tokens[1:]
+            ):
+                add(candidate)
+    return headings
+
+
+def _build_global_context(
+    documents: Sequence[PaperDocument],
+    document_pages: dict[str, tuple[int, ...]],
+) -> str:
+    """构造各批共享的全局上下文（标题/摘要/章节标题/总页数）。
+
+    Args:
+        documents: 原始文档序列。
+        document_pages: 文件名到升序页码元组的映射。
+
+    Returns:
+        受 ``GLOBAL_CONTEXT_MAX_TOKENS`` 上限约束的全局上下文文本；
+        输入为空时返回空字符串。
+    """
+    if not documents:
+        return ""
+    lines = ["## 全局上下文（全篇概览，各批共享，仅供定位与跨批参照）"]
+    for doc in documents:
+        pages = document_pages.get(doc.filename, ())
+        page_desc = f"共 {len(pages)} 页" if pages else "总页数未知"
+        lines.append(f"### {doc.filename}（{page_desc}）")
+        title = _extract_title(doc.markdown)
+        if title:
+            lines.append(f"- 标题：{title}")
+        abstract = _extract_abstract(doc.markdown)
+        if abstract:
+            lines.append(f"- 摘要（节选）：{abstract}")
+        headings = _extract_headings(doc.markdown)
+        if headings:
+            joined = _truncate_chars("；".join(headings), _HEADINGS_MAX_CHARS)
+            lines.append(f"- 章节标题：{joined}")
+    return _truncate_to_tokens("\n".join(lines), GLOBAL_CONTEXT_MAX_TOKENS)
+
+
 def _batch_context_text(scope: BatchScope) -> str:
     """构造 map 批次的上下文说明文本。
 
@@ -652,20 +940,28 @@ def _batch_context_text(scope: BatchScope) -> str:
 def _merge_context_text(
     scopes: Sequence[BatchScope],
     document_pages: dict[str, tuple[int, ...]],
+    *,
+    global_context: str = "",
 ) -> str:
-    """构造 merge 提示中的分批覆盖与调和说明。
+    """构造 merge 提示中的全局上下文、分批覆盖与调和说明。
 
     Args:
         scopes: 各批次覆盖元数据。
         document_pages: 各原始文档的总页码集合。
+        global_context: 各批共享的全局上下文文本；为空时不注入。
 
     Returns:
         合并提示前缀文本。
     """
-    lines = [
-        "## 分批覆盖信息（合并前必读）",
-        f"本次审查共 {len(scopes)} 个批次：",
-    ]
+    lines: list[str] = []
+    if global_context:
+        lines.extend([global_context, ""])
+    lines.extend(
+        [
+            "## 分批覆盖信息（合并前必读）",
+            f"本次审查共 {len(scopes)} 个批次：",
+        ]
+    )
     union: dict[str, set[int]] = {}
     for scope in scopes:
         union.setdefault(scope.filename, set()).update(scope.pages)
@@ -709,6 +1005,14 @@ def _merge_context_text(
     lines.append(coverage)
     lines.extend(
         [
+            "## 跨批矛盾核对",
+            "1. 请对照上述全局上下文与各批 findings，核对跨批矛盾：若不同"
+            "批次对同一数值、单位、图注、章节或结论的表述相互矛盾（如同"
+            "一量给出不同数值、跨页单位不一致、批间结论互斥），必须在合并"
+            "结果中明确指出，可合并为一条 issue 并保留各批已有 evidence；"
+            "不得编造引文或证据。",
+            "2. 若未发现跨批矛盾，不得凭空新增问题；单批内部已发现的问题"
+            "照常保留，不得因合并而丢弃。",
             "## 调和要求",
             "1. 最终 limitations 须以全篇视角调和与去重：若某批 limitations "
             "声称「仅部分页面」「未提供全文」「无法全文一致性核查」等仅由"
@@ -840,6 +1144,13 @@ class ReviewEngine:
         try:
             return parse_review_json(response.content)
         except ReviewParseError as exc:
+            if batch_context is not None:
+                normalized = _normalize_nested_batch_result(response.content)
+                if normalized is not None:
+                    try:
+                        return parse_review_json(normalized)
+                    except ReviewParseError:
+                        pass
             state.repair_retries += 1
             repair_messages = [
                 *messages,
@@ -946,6 +1257,7 @@ class ReviewEngine:
                 image_tokens=estimate_image_tokens(self.vision_dpi),
             )
         document_pages = _document_page_map(documents)
+        global_context = _build_global_context(documents, document_pages)
         scopes = [
             BatchScope(
                 index=index,
@@ -956,17 +1268,26 @@ class ReviewEngine:
             )
             for index, chunk in enumerate(chunks, start=1)
         ]
+        state.text_batches = [(scope.filename, scope.pages) for scope in scopes]
+        state.global_context_chars = len(global_context)
         partials: list[ReviewResult] = []
         for chunk, scope in zip(chunks, scopes, strict=True):
             state.record_image_batch(chunk)
+            batch_context = _batch_context_text(scope)
+            if global_context:
+                batch_context = f"{global_context}\n\n{batch_context}"
             partials.append(
                 self._review_chunk(
                     prompt,
                     [chunk],
                     state,
-                    batch_context=_batch_context_text(scope),
+                    batch_context=batch_context,
                 )
             )
-        merge_context = _merge_context_text(scopes, document_pages)
+        merge_context = _merge_context_text(
+            scopes,
+            document_pages,
+            global_context=global_context,
+        )
         result = self._merge(partials, state, merge_context=merge_context)
         return result, state.to_meta("map-reduce")

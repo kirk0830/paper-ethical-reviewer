@@ -1012,3 +1012,235 @@ def test_image_tokens_affect_single_fit_decision() -> None:
     assert meta.mode == "map-reduce"
     assert meta.image_count == 1
     del result
+
+
+def test_global_context_extracts_title_abstract_headings_and_caps() -> None:
+    """全局上下文含标题/摘要/章节标题/总页数且受 token 上限约束。"""
+    from paper_ethical_reviewer.llm.review import (
+        GLOBAL_CONTEXT_MAX_TOKENS,
+        _build_global_context,
+    )
+
+    markdown = (
+        "<!-- page: 1 -->\n"
+        "# 论文标题\n"
+        "## Abstract\n\n"
+        "这是摘要首段。\n\n"
+        "第二段不应进入摘要。\n"
+        "## 1 Introduction\n正文一\n"
+        "## 2 Methods\n正文二\n"
+        "<!-- page: 2 -->\n正文三\n"
+    )
+    doc = PaperDocument(role="main", filename="main.pdf", markdown=markdown)
+    context = _build_global_context([doc], {"main.pdf": (1, 2)})
+    assert "main.pdf（共 2 页）" in context
+    assert "论文标题" in context
+    assert "这是摘要首段。" in context
+    assert "第二段不应进入摘要" not in context
+    assert "1 Introduction" in context
+    assert "2 Methods" in context
+    assert estimate_tokens(context) <= GLOBAL_CONTEXT_MAX_TOKENS
+
+    huge = (
+        "# " + "标" * 400 + "\n"
+        "## Abstract\n\n" + "摘" * 4000 + "\n"
+        "## " + "节" * 2000 + "\n"
+    )
+    huge_doc = PaperDocument(role="main", filename="huge.pdf", markdown=huge)
+    capped = _build_global_context([huge_doc], {"huge.pdf": (1,)})
+    assert estimate_tokens(capped) <= GLOBAL_CONTEXT_MAX_TOKENS
+    assert capped.endswith("…")
+
+
+def test_vision_map_reduce_batches_only_own_pages_with_global_context() -> None:
+    """Vision 分批：每批仅本批页正文 + 全局上下文，merge 含全局与跨批核对。"""
+    markdown = (
+        "<!-- page: 1 -->\n"
+        "# 跨页标题\n"
+        "## Abstract\n\n"
+        "全局摘要段。\n"
+        "## 1 Intro\n"
+        "PAGE-1-ONLY " + "甲" * 200 + "\n"
+        "<!-- page: 2 -->\n"
+        "PAGE-2-ONLY " + "乙" * 200 + "\n"
+        "<!-- page: 3 -->\n"
+        "PAGE-3-ONLY " + "丙" * 200 + "\n"
+        "<!-- page: 4 -->\n"
+        "PAGE-4-ONLY " + "丁" * 200 + "\n"
+    )
+    images = tuple(_synthetic_page_image(n) for n in range(1, 5))
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown=markdown,
+        images=images,
+    )
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(_result_json(risk="low", summary="合并"))
+        chunk_bodies.append(body)
+        return _response(_result_json(risk="low", summary="部分"))
+
+    client = LlmClient(
+        _BASE_URL,
+        _API_KEY,
+        "test-model",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda seconds: None,
+    )
+    engine = ReviewEngine(client, max_images_per_request=2)
+    result, meta = engine.review(_PROMPT, [doc])
+    assert result.verdict.summary == "合并"
+    assert meta.mode == "map-reduce"
+    assert len(chunk_bodies) == 2
+    first = _chunk_user_text(chunk_bodies[0])
+    second = _chunk_user_text(chunk_bodies[1])
+    for text in (first, second):
+        assert "## 全局上下文" in text
+        assert "跨页标题" in text
+        assert "全局摘要段" in text
+        assert "main.pdf（共 4 页）" in text
+    assert "PAGE-1-ONLY" in first
+    assert "PAGE-2-ONLY" in first
+    assert "PAGE-3-ONLY" not in first
+    assert "PAGE-4-ONLY" not in first
+    assert "PAGE-3-ONLY" in second
+    assert "PAGE-4-ONLY" in second
+    assert "PAGE-1-ONLY" not in second
+    assert "PAGE-2-ONLY" not in second
+    merge_user = merge_bodies[0]["messages"][1]["content"]
+    assert "## 全局上下文" in merge_user
+    assert "跨批矛盾核对" in merge_user
+    assert "## 分批覆盖信息" in merge_user
+    assert "已覆盖全部文档的所有页面（全篇覆盖）" in merge_user
+    assert meta.text_batches == (("main.pdf", (1, 2)), ("main.pdf", (3, 4)))
+    assert meta.global_context_chars > 0
+    assert "跨批矛盾核对" in MERGE_SYSTEM_PROMPT
+
+
+def test_text_map_reduce_batches_include_global_context_only_own_text() -> None:
+    """文本 map-reduce：每批含全局上下文且无他批正文，merge 含跨批核对。"""
+    markdown = (
+        "<!-- page: 1 -->\n# 文档标题\n"
+        "PAGE-1-ONLY "
+        + "字" * 400
+        + "\n".join(
+            f"<!-- page: {n} -->\nPAGE-{n}-ONLY " + "字" * 400 + "\n"
+            for n in range(2, 5)
+        )
+    )
+    doc = PaperDocument(role="main", filename="main.pdf", markdown=markdown)
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(_result_json(risk="low", summary="合并"))
+        chunk_bodies.append(body)
+        return _response(_result_json(risk="low", summary="部分"))
+
+    engine = _make_engine(
+        handler,
+        context_window=1400,
+        output_reserve_tokens=100,
+    )
+    result, meta = engine.review(_PROMPT, [doc])
+    assert result.verdict.summary == "合并"
+    assert meta.mode == "map-reduce"
+    assert len(chunk_bodies) >= 2
+    texts = [_chunk_user_text(body) for body in chunk_bodies]
+    for text in texts:
+        assert "## 全局上下文" in text
+        assert "main.pdf（共 4 页）" in text
+        markers = [
+            f"PAGE-{n}-ONLY" for n in range(1, 5) if f"PAGE-{n}-ONLY" in text
+        ]
+        assert len(markers) == 1
+    merge_user = merge_bodies[0]["messages"][1]["content"]
+    assert "## 全局上下文" in merge_user
+    assert "跨批矛盾核对" in merge_user
+    assert "已覆盖全部文档的所有页面（全篇覆盖）" in merge_user
+    assert meta.global_context_chars > 0
+    assert len(meta.text_batches) == len(chunk_bodies)
+
+
+def test_single_path_keeps_no_global_context() -> None:
+    """单调用路径（文本与图像）不注入全局上下文或批次上下文。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(_result_json(risk="low", summary="单次"))
+
+    text_doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n# 标题\n## Abstract\n\n摘要段。\n",
+    )
+    engine = _make_engine(handler)
+    _, meta = engine.review(_PROMPT, [text_doc])
+    user = bodies[0]["messages"][1]["content"]
+    assert isinstance(user, str)
+    assert user == (
+        f"## 审查标准\n{_PROMPT}\n\n## 论文文本\n"
+        "<<<DOC role=main file=main.pdf>>>\n"
+        "<!-- page: 1 -->\n# 标题\n## Abstract\n\n摘要段。\n"
+        "<<<END DOC>>>"
+    )
+    assert meta.text_batches == ()
+    assert meta.global_context_chars == 0
+
+    bodies.clear()
+    vision_client = LlmClient(
+        _BASE_URL,
+        _API_KEY,
+        "test-model",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda seconds: None,
+    )
+    vision_engine = ReviewEngine(vision_client, max_images_per_request=8)
+    _, vision_meta = vision_engine.review(_PROMPT, [_paged_doc(2)])
+    vision_text = _chunk_user_text(bodies[0])
+    assert "## 全局上下文" not in vision_text
+    assert "## 批次上下文" not in vision_text
+    assert vision_meta.text_batches == ()
+    assert vision_meta.global_context_chars == 0
+
+
+def test_batch_nested_verdict_fields_normalized_without_repair() -> None:
+    """批次嵌套 JSON 无损上移归位，不触发修复重试以控制 prompt 成本。"""
+    nested = _nested_result_json(
+        risk="low",
+        summary="部分结论",
+        issues=[_issue("嵌套问题")],
+        limitations=["无法运行代码复算"],
+    )
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        calls.append(body)
+        if _is_merge(body):
+            return _response(_result_json(risk="low", summary="合并"))
+        return _response(nested)
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [_long_doc()])
+    assert result.verdict.summary == "合并"
+    assert meta.mode == "map-reduce"
+    assert meta.repair_retries == 0
+    assert meta.calls == 3
+    merge_payload = _merge_payload(calls[-1])
+    assert merge_payload[0]["issues"][0]["title"] == "嵌套问题"
+    assert merge_payload[0]["limitations"] == ["无法运行代码复算"]

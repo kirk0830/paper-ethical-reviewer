@@ -1074,6 +1074,7 @@ def test_vision_enabled_batches_over_max_images_with_map_reduce(
         assert "共 9 页" in text
         assert "其余页由其他批次覆盖" in text
         assert "本批 limitations 只写本批材料/能力边界" in text
+        assert "## 全局上下文" in text
     assert sizes == [8, 1]
     merge_content = merge_bodies[0]["messages"][1]["content"]
     assert isinstance(merge_content, str)
@@ -1094,6 +1095,12 @@ def test_vision_enabled_batches_over_max_images_with_map_reduce(
         {"document": "paper.pdf", "pages": list(range(1, 9))},
         {"document": "paper.pdf", "pages": [9]},
     ]
+    assert run["map_reduce"]["batch_text_pages"] == [
+        {"document": "paper.pdf", "pages": list(range(1, 9))},
+        {"document": "paper.pdf", "pages": [9]},
+    ]
+    assert run["map_reduce"]["global_context_chars"] > 0
+    assert run["map_reduce"]["slice_version"] == "task043-global-context-v1"
 
 
 def _body_has_image_parts(body: dict[str, Any]) -> bool:
@@ -1375,8 +1382,11 @@ def test_text_map_reduce_injects_batch_context_and_merge_union(
         assert "共 8 页" in text
         assert "其余页由其他批次覆盖" in text
         assert "合并阶段将汇总全篇" in text
+        assert "## 全局上下文" in text
     merge_content = merge_bodies[0]["messages"][1]["content"]
     assert isinstance(merge_content, str)
+    assert "## 全局上下文" in merge_content
+    assert "跨批矛盾核对" in merge_content
     assert "## 分批覆盖信息" in merge_content
     assert "paper.pdf：第 1–8 页（该文档共 8 页，已覆盖全部页面）" in (
         merge_content
@@ -1387,3 +1397,7 @@ def test_text_map_reduce_injects_batch_context_and_merge_union(
     assert report_dir is not None
     data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
     assert data["run"]["mode"] == "map-reduce"
+    assert len(data["run"]["map_reduce"]["batch_text_pages"]) == len(
+        chunk_bodies
+    )
+    assert data["run"]["map_reduce"]["global_context_chars"] > 0

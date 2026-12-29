@@ -645,6 +645,15 @@ def review_paper(
         if fallback_limitation is not None:
             vision_meta["fallback"] = fallback_limitation
         run_meta["vision"] = vision_meta
+    if meta.mode == "map-reduce":
+        run_meta["map_reduce"] = {
+            "batch_text_pages": [
+                {"document": name, "pages": list(pages)}
+                for name, pages in meta.text_batches
+            ],
+            "global_context_chars": meta.global_context_chars,
+            "slice_version": "task043-global-context-v1",
+        }
     if cfg.forensics.enabled:
         _run_forensics(
             paper,
