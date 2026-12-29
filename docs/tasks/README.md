@@ -66,5 +66,5 @@
 | [TASK-039](TASK-039-multimodal-render-client-plumbing.md) | 多模态基础：全页渲染 + client 图像支持 + 分批 + 缓存 + 配置/CLI/env（ADR-0015） | TASK-038 | Accepted |
 | [TASK-040](TASK-040-multimodal-prompt-fallback-smoke.md) | 多模态提示词重写 + 自动回退 + json_object 验证 + 真实冒烟（ADR-0015） | TASK-039 | Accepted |
 | [TASK-040-fix](TASK-040-fix-mapreduce-coverage-artifact.md) | map-reduce 批间视角伪影修复：批次上下文注入 + merge 全篇调和（040 冒烟发现） | TASK-040 | Accepted |
-| [TASK-041](TASK-041-desktop-vision-settings.md) | 桌面壳视觉审查设置 UI 与注入（ADR-0015） | TASK-040 | In Progress |
-| [TASK-042](TASK-042-rebuild-reinstall-verify.md) | 重建安装包并重装验证（带 037/040/fix/041 全部修复，解用户安装版滞后） | TASK-041 | Pending |
+| [TASK-041](TASK-041-desktop-vision-settings.md) | 桌面壳视觉审查设置 UI 与注入（ADR-0015） | TASK-040 | Accepted |
+| [TASK-042](TASK-042-rebuild-reinstall-verify.md) | 重建安装包并重装验证（带 037/040/fix/041 全部修复，解用户安装版滞后） | TASK-041 | In Progress |

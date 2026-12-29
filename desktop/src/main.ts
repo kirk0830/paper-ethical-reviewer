@@ -6,6 +6,8 @@ import {
   ALL_EFFORTS,
   CONTEXT_WINDOWS,
   DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_VISION_DPI,
+  VISION_DPIS,
   type ModelEntry,
   type OcrConfig,
   type RunEventPayload,
@@ -97,6 +99,8 @@ const paddleUrlInput = byId<HTMLInputElement>('paddle-url-input');
 const paddleModelInput = byId<HTMLInputElement>('paddle-model-input');
 const ocrAdvancedToggle = byId<HTMLButtonElement>('ocr-advanced-toggle');
 const ocrAdvancedPanel = byId<HTMLDivElement>('ocr-advanced-panel');
+const visionEnabledInput = byId<HTMLInputElement>('vision-enabled-input');
+const visionDpiSelect = byId<HTMLSelectElement>('vision-dpi-select');
 const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
 const settingsError = byId<HTMLDivElement>('settings-error');
@@ -396,6 +400,8 @@ function cloneSettings(value: Settings): Settings {
         model: value.ocr.paddleocr.model,
       },
     },
+    vision_enabled: value.vision_enabled,
+    vision_dpi: value.vision_dpi,
     cert_installed: value.cert_installed,
   };
 }
@@ -1383,6 +1389,10 @@ function applySettingsToModal(settings: Settings): void {
   modalSelectedContext = settings.selected_context_window;
   renderModelsTable();
   applyCertState(settings);
+  visionEnabledInput.checked = settings.vision_enabled;
+  visionDpiSelect.value = VISION_DPIS.includes(settings.vision_dpi)
+    ? String(settings.vision_dpi)
+    : String(DEFAULT_VISION_DPI);
   renderHomeControls();
   updateGlobalStatus();
   updateActionButtons();
@@ -1421,6 +1431,8 @@ function buildSettingsFromModal(): Settings {
     selected_effort: modalSelectedEffort,
     selected_context_window: modalSelectedContext,
     ocr,
+    vision_enabled: visionEnabledInput.checked,
+    vision_dpi: Number(visionDpiSelect.value),
     cert_installed: base?.cert_installed ?? false,
   };
 }

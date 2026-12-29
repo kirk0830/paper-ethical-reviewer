@@ -498,6 +498,45 @@
                 MinerU 与 PaddleOCR 均为「提交→轮询→下载」型云 OCR，可互为主备；未配置备用可选「不降级」。
               </p>
             </section>
+
+            <section class="form-section" aria-labelledby="vision-section-label">
+              <div class="section-head">
+                <h3 id="vision-section-label" class="section-label">
+                  视觉审查
+                </h3>
+                <span class="section-note">默认开启，模型可核查图表与图注</span>
+              </div>
+              <div class="field">
+                <span class="field-label">启用视觉审查</span>
+                <label class="chip-check">
+                  <input
+                    id="vision-enabled-input"
+                    type="checkbox"
+                    class="chip-check__input"
+                    checked
+                  />
+                  <span class="chip-check__check"
+                    ><span data-icon="check" data-icon-size="10"></span
+                  ></span>
+                  <span>开启（默认）</span>
+                </label>
+              </div>
+              <div class="field">
+                <label class="field-label" for="vision-dpi-select"
+                  >渲染 DPI</label
+                >
+                <select id="vision-dpi-select" class="select">
+                  <option value="100">100 DPI（上传体积更小）</option>
+                  <option value="150">150 DPI（默认，推荐）</option>
+                  <option value="200">200 DPI（上传体积更大）</option>
+                </select>
+                <p class="hint">
+                  开启后会将 PDF
+                  全部页面渲染为图像，与文本一并送入模型；端点拒绝图像或模型不支持视觉时自动回退纯文本审查，并在报告的审查局限中记录原因。视觉审查会显著增加输入
+                  token（22 页样本全页 @150 DPI 约 +47%）。
+                </p>
+              </div>
+            </section>
           </div>
           <div class="modal-footer">
             <button id="settings-cancel-btn" type="button" class="btn btn--secondary">
@@ -673,6 +712,11 @@
               <p class="tutorial-note">
                 其他 OpenAI 兼容供应商同理：按其控制台文档填写 Base URL 与 API
                 Key，并添加对应模型代号即可。
+              </p>
+              <p class="tutorial-note">
+                <strong>视觉审查：</strong
+                >默认开启，将 PDF 全部页面按 150 DPI 渲染为图像，与文本一并送入模型，用于核查图表趋势与图注一致性。若端点拒绝图像或模型不支持视觉，会自动回退为纯文本审查，并在报告的审查局限（limitations）中记录回退原因。视觉审查会增加输入
+                token（22 页样本全页 @150 DPI 约 +47%），可在设置「视觉审查」中关闭或调整 DPI。
               </p>
             </div>
 

@@ -14,6 +14,8 @@ pub const VALID_FALLBACK_PROVIDERS: [&str; 3] = ["", "mineru", "paddleocr"];
 pub const DEFAULT_OCR_MODE: &str = "auto";
 pub const DEFAULT_CLOUD_PROVIDER: &str = "mineru";
 pub const DEFAULT_FALLBACK_PROVIDER: &str = "paddleocr";
+pub const VALID_VISION_DPIS: [u32; 3] = [100, 150, 200];
+pub const DEFAULT_VISION_DPI: u32 = 150;
 
 fn default_efforts() -> Vec<String> {
     VALID_EFFORTS
@@ -80,6 +82,14 @@ fn default_fallback_provider() -> String {
     DEFAULT_FALLBACK_PROVIDER.to_string()
 }
 
+fn default_vision_enabled() -> bool {
+    true
+}
+
+fn default_vision_dpi() -> u32 {
+    DEFAULT_VISION_DPI
+}
+
 impl Default for OcrConfig {
     fn default() -> Self {
         Self {
@@ -108,6 +118,10 @@ pub struct Settings {
     pub selected_context_window: String,
     #[serde(default)]
     pub ocr: OcrConfig,
+    #[serde(default = "default_vision_enabled")]
+    pub vision_enabled: bool,
+    #[serde(default = "default_vision_dpi")]
+    pub vision_dpi: u32,
     #[serde(default)]
     pub cert_installed: bool,
 }
@@ -122,6 +136,8 @@ impl Default for Settings {
             selected_effort: String::new(),
             selected_context_window: String::new(),
             ocr: OcrConfig::default(),
+            vision_enabled: true,
+            vision_dpi: DEFAULT_VISION_DPI,
             cert_installed: false,
         }
     }
@@ -193,6 +209,14 @@ fn choice(value: &str, valid: &[&str], default: &str) -> String {
     }
 }
 
+fn normalize_vision_dpi(value: u32) -> u32 {
+    if VALID_VISION_DPIS.contains(&value) {
+        value
+    } else {
+        DEFAULT_VISION_DPI
+    }
+}
+
 fn normalize_ocr(ocr: OcrConfig) -> OcrConfig {
     OcrConfig {
         mode: choice(&ocr.mode, &VALID_OCR_MODES, DEFAULT_OCR_MODE),
@@ -221,6 +245,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let base_url = settings.base_url.trim().to_string();
     let api_key = settings.api_key;
     let ocr = normalize_ocr(settings.ocr);
+    let vision_enabled = settings.vision_enabled;
+    let vision_dpi = normalize_vision_dpi(settings.vision_dpi);
     let cert_installed = settings.cert_installed;
 
     let mut models: Vec<ModelEntry> = Vec::new();
@@ -285,6 +311,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         selected_effort,
         selected_context_window,
         ocr,
+        vision_enabled,
+        vision_dpi,
         cert_installed,
     })
 }
@@ -309,6 +337,8 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         selected_effort: legacy.selected_effort,
         selected_context_window: DEFAULT_CONTEXT_WINDOW.to_string(),
         ocr: OcrConfig::default(),
+        vision_enabled: true,
+        vision_dpi: DEFAULT_VISION_DPI,
         cert_installed: false,
     }
 }
@@ -544,6 +574,8 @@ mod tests {
         assert_eq!(defaults.ocr.paddleocr.api_key, "");
         assert_eq!(defaults.ocr.paddleocr.url, "");
         assert_eq!(defaults.ocr.paddleocr.model, "");
+        assert!(defaults.vision_enabled);
+        assert_eq!(defaults.vision_dpi, 150);
         assert!(!defaults.cert_installed);
     }
 
@@ -574,6 +606,8 @@ mod tests {
                     model: "ocr-model".to_string(),
                 },
             },
+            vision_enabled: false,
+            vision_dpi: 200,
             cert_installed: true,
         };
         let saved = save_settings_to(&path, &settings).expect("save settings");
@@ -669,6 +703,8 @@ mod tests {
         assert_eq!(migrated.selected_effort, "high");
         assert_eq!(migrated.selected_context_window, "400K");
         assert_eq!(migrated.ocr, OcrConfig::default());
+        assert!(migrated.vision_enabled);
+        assert_eq!(migrated.vision_dpi, 150);
         assert!(!migrated.cert_installed);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -706,7 +742,77 @@ mod tests {
         assert_eq!(loaded.selected_model, "");
         assert_eq!(loaded.selected_context_window, "");
         assert_eq!(loaded.ocr, OcrConfig::default());
+        assert!(loaded.vision_enabled);
+        assert_eq!(loaded.vision_dpi, 150);
         assert!(!loaded.cert_installed);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_old_settings_without_vision_fields_fills_defaults() {
+        let dir = temp_dir("old-no-vision");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let old_json = r#"{
+            "base_url": "https://old.example/v1",
+            "api_key": "sk-test-old-secret",
+            "models": [
+                {"name": "model-a", "efforts": ["low"], "context_windows": ["400K"]}
+            ],
+            "selected_model": "model-a",
+            "selected_effort": "low",
+            "selected_context_window": "400K",
+            "ocr": {
+                "mode": "auto",
+                "cloud_provider": "mineru",
+                "fallback_provider": "paddleocr",
+                "mineru": {"token": ""},
+                "paddleocr": {"api_key": "", "url": "", "model": ""}
+            },
+            "cert_installed": false
+        }"#;
+        write_plain_settings(&path, old_json);
+
+        let loaded = load_settings_from(&path).expect("load old settings");
+        assert_eq!(loaded.selected_model, "model-a");
+        assert!(loaded.vision_enabled);
+        assert_eq!(loaded.vision_dpi, 150);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_vision_dpi_keeps_valid_and_falls_back_to_default() {
+        for valid in [100, 150, 200] {
+            let settings = Settings {
+                vision_dpi: valid,
+                vision_enabled: false,
+                ..Settings::default()
+            };
+            let normalized = validate_and_normalize(settings).expect("validate");
+            assert_eq!(normalized.vision_dpi, valid);
+            assert!(!normalized.vision_enabled);
+        }
+        for invalid in [0, 72, 96, 300, 600] {
+            let settings = Settings {
+                vision_dpi: invalid,
+                ..Settings::default()
+            };
+            let normalized = validate_and_normalize(settings).expect("validate");
+            assert_eq!(normalized.vision_dpi, 150);
+            assert!(normalized.vision_enabled);
+        }
+        let dir = temp_dir("vision-save-normalize");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let saved = save_settings_to(
+            &path,
+            &Settings {
+                vision_enabled: false,
+                vision_dpi: 250,
+                ..Settings::default()
+            },
+        )
+        .expect("save");
+        assert!(!saved.vision_enabled);
+        assert_eq!(saved.vision_dpi, 150);
         let _ = fs::remove_dir_all(&dir);
     }
 

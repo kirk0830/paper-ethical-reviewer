@@ -19,6 +19,8 @@ pub const ENV_OCR_MINERU_TOKEN: &str = "PAPER_REVIEW_OCR_MINERU_TOKEN";
 pub const ENV_OCR_PADDLEOCR_API_KEY: &str = "PAPER_REVIEW_OCR_PADDLEOCR_API_KEY";
 pub const ENV_OCR_PADDLEOCR_URL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_URL";
 pub const ENV_OCR_PADDLEOCR_MODEL: &str = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL";
+pub const ENV_VISION_ENABLED: &str = "PAPER_REVIEW_VISION_ENABLED";
+pub const ENV_VISION_DPI: &str = "PAPER_REVIEW_VISION_DPI";
 pub const OCR_FALLBACK_DISABLED: &str = "none";
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -155,6 +157,13 @@ pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
         ENV_OCR_FALLBACK_PROVIDER.to_string(),
         fallback_value.to_string(),
     ));
+    let vision_enabled = if settings.vision_enabled {
+        "true"
+    } else {
+        "false"
+    };
+    push_non_empty(&mut vars, ENV_VISION_ENABLED, vision_enabled);
+    push_non_empty(&mut vars, ENV_VISION_DPI, &settings.vision_dpi.to_string());
     vars
 }
 
@@ -415,6 +424,56 @@ mod tests {
             get(&blank, ENV_OCR_FALLBACK_PROVIDER),
             Some("paddleocr".to_string())
         );
+    }
+
+    #[test]
+    fn session_env_injects_vision_keys_with_defaults_and_overrides() {
+        let get = |settings: &Settings, name: &str| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+
+        let defaults = Settings::default();
+        assert_eq!(get(&defaults, ENV_VISION_ENABLED), Some("true".to_string()));
+        assert_eq!(get(&defaults, ENV_VISION_DPI), Some("150".to_string()));
+
+        let disabled_dpi100 = Settings {
+            vision_enabled: false,
+            vision_dpi: 100,
+            ..Settings::default()
+        };
+        assert_eq!(
+            get(&disabled_dpi100, ENV_VISION_ENABLED),
+            Some("false".to_string())
+        );
+        assert_eq!(
+            get(&disabled_dpi100, ENV_VISION_DPI),
+            Some("100".to_string())
+        );
+
+        let dpi200 = Settings {
+            vision_enabled: true,
+            vision_dpi: 200,
+            ..Settings::default()
+        };
+        assert_eq!(get(&dpi200, ENV_VISION_ENABLED), Some("true".to_string()));
+        assert_eq!(get(&dpi200, ENV_VISION_DPI), Some("200".to_string()));
+    }
+
+    #[test]
+    fn vision_env_keys_match_python_env_overrides() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/paper_ethical_reviewer/env_overrides.py"),
+        )
+        .expect("read env_overrides.py");
+        assert!(source.contains(&format!("ENV_VISION_ENABLED = \"{ENV_VISION_ENABLED}\"")));
+        assert!(source.contains(&format!("ENV_VISION_DPI = \"{ENV_VISION_DPI}\"")));
+        assert!(source.contains("_VISION_DPIS = frozenset({100, 150, 200})"));
+        assert_eq!(settings::VALID_VISION_DPIS, [100_u32, 150_u32, 200_u32]);
+        assert_eq!(settings::DEFAULT_VISION_DPI, 150);
     }
 
     #[test]

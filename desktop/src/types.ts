@@ -30,6 +30,8 @@ export interface Settings {
   selected_effort: string;
   selected_context_window: string;
   ocr: OcrConfig;
+  vision_enabled: boolean;
+  vision_dpi: number;
   cert_installed: boolean;
 }
 
@@ -59,3 +61,7 @@ export const DEFAULT_CONTEXT_WINDOW = '400K';
 export const OCR_MODES: readonly string[] = ['auto', 'always', 'local'];
 
 export const PROVIDERS: readonly string[] = ['mineru', 'paddleocr'];
+
+export const VISION_DPIS: readonly number[] = [100, 150, 200];
+
+export const DEFAULT_VISION_DPI = 150;

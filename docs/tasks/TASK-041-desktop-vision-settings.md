@@ -1,6 +1,6 @@
 # TASK-041: 桌面壳视觉审查设置（开关/DPI + 注入 + 教程文案）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-040/040-fix（多模态 CLI 侧完整）；ADR-0008/0018 设置模式先例
 - 设计依据：`docs/adr/0015-multimodal-main-review.md` §3（权威）；ADR-0012 修订（门控）/0013（提示卡）成果不得回归
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -39,3 +39,7 @@ cargo/build ✓；设置节功能与迁移正确；注入键名与 env_overrides
 ## 交付报告（≤300 字）
 
 完成事项、文件清单、命令真实数字、迁移/注入/目检结果、假设与待决、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：cargo fmt ✓、cargo test **44 passed**（40+4，含 env 键名/_VISION_DPIS 一致性断言）✓、npm run build ✓（320ms）；git 仅 6 文件（settings.rs/cli.rs/index.html/main.ts/mock.ts/types.ts）✓。**组长内置浏览器独立抽查**（dev localhost:1420）：设置模态「视觉审查」节在位、vision-enabled-input 默认 checked=true、vision-dpi-select 默认 150 ✓；提示卡 128px、关于按钮在位不回归 ✓。子代理 CDP 实测采信：改关/200 保存重开回填正确、恢复开/150 正确、门控黄灯/进度带/关于模态零回归、外部请求 0/控制台错误 0。**采信假设**：开关沿用 .chip-check 样式未改 CSS；enabled 恒注入 true/false、DPI 注入数字字符串（push_non_empty 非空即注入，env_overrides 解析）。**未做**：图像上限 UI（卡排除）。提交：<hash 待回填>。

@@ -10,8 +10,10 @@ import {
   ALL_EFFORTS,
   CONTEXT_WINDOWS,
   DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_VISION_DPI,
   OCR_MODES,
   PROVIDERS,
+  VISION_DPIS,
   type ModelEntry,
   type OcrConfig,
   type Settings,
@@ -57,6 +59,8 @@ function certSettings(): Settings {
         model: 'PaddleOCR-VL',
       },
     },
+    vision_enabled: true,
+    vision_dpi: DEFAULT_VISION_DPI,
     cert_installed: true,
   };
 }
@@ -76,6 +80,8 @@ let settings: Settings = {
   selected_effort: '',
   selected_context_window: '',
   ocr: defaultOcr(),
+  vision_enabled: true,
+  vision_dpi: DEFAULT_VISION_DPI,
   cert_installed: false,
 };
 
@@ -102,6 +108,8 @@ function cloneSettings(value: Settings): Settings {
         model: value.ocr.paddleocr.model,
       },
     },
+    vision_enabled: value.vision_enabled,
+    vision_dpi: value.vision_dpi,
     cert_installed: value.cert_installed,
   };
 }
@@ -160,6 +168,11 @@ function validateSettings(input: Settings): Settings {
     });
   }
   const ocr = validateOcr(input.ocr);
+  const visionEnabled =
+    typeof input.vision_enabled === 'boolean' ? input.vision_enabled : true;
+  const visionDpi = VISION_DPIS.includes(input.vision_dpi)
+    ? input.vision_dpi
+    : DEFAULT_VISION_DPI;
   const certInstalled = Boolean(input.cert_installed);
   if (models.length === 0) {
     return {
@@ -170,6 +183,8 @@ function validateSettings(input: Settings): Settings {
       selected_effort: '',
       selected_context_window: '',
       ocr,
+      vision_enabled: visionEnabled,
+      vision_dpi: visionDpi,
       cert_installed: certInstalled,
     };
   }
@@ -197,6 +212,8 @@ function validateSettings(input: Settings): Settings {
     selected_effort: selectedEffort,
     selected_context_window: selectedWindow,
     ocr,
+    vision_enabled: visionEnabled,
+    vision_dpi: visionDpi,
     cert_installed: certInstalled,
   };
 }

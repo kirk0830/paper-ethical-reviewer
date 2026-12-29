@@ -1,26 +1,41 @@
 # TASK-042: 重建安装包并重装验证（带 037/040/040-fix/041 全部修复）
 
-- 状态：Pending（待 TASK-041 验收后派发）
-- 依赖：TASK-037/040/040-fix/041（门控放宽 + 多模态 + 伪影修复 + 桌面视觉设置）
-- 设计依据：ADR-0014 §2（构建）、ADR-0015（多模态）、ADR-0012 修订（门控）；docs/guide/credentials-and-gating.md
+- 状态：In Progress
+- 依赖：TASK-037/040/040-fix/041（全部已验收）
+- 设计依据：ADR-0014 §2（构建）、ADR-0015（多模态）、ADR-0012 修订（门控）；docs/guide/credentials-and-gating.md、docs/guide/build.md
 - 工作目录：`E:\paper-ethical-reviewer`
 
 ## 目标
 
-用户桌面安装版仍是 035 时期构建（22:21，早于 037 门控修复），现旧严格门控误报「未配置」。重建 NSIS（含全部最新修复与多模态）→ 静默升级安装 → 真实窗口核验：黄灯回退态按钮可点、视觉设置节在位、真实审查（含视觉）跑通。
-
-## 步骤（概要，派发前细化）
-
-1. `scripts/build-desktop.ps1` 重建（先 `-PrecheckOnly` 确认 dev server 占用处理；NSIS 工具已缓存）。
-2. 静默升级安装 `/S`（覆盖旧版；用户已授权装机）；核验 exe 时间戳更新、sidecar 同目录。
-3. CDP（WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222）核验：设置「视觉审查」节（默认开/150）、门控黄灯回退态（settings url/key 空+有模型）按钮 enabled、关于页、提示卡 128px 不回归。
-4. 真实审查一次（视觉开，论文用 0111138v1 或 scratch PDF；密钥零经手）：报告生成、limitations 无「仅部分页面」伪影（040-fix 生效）、run_meta.vision 批次。
-5. 窗口保留供用户目检；报告验证矩阵。
+用户桌面安装版仍是 035 时期构建（exe 时间戳 22:21:24，早于 037 门控修复 22:34:01），旧严格门控误报「未配置」。重建 NSIS（含全部最新修复与多模态）→ 静默升级安装 → 真实窗口核验门控/视觉设置/真实审查。
 
 ## 禁区
 
-不改业务代码（发现 bug 只报告）；不 git commit/push；禁止提问；密钥零落地；临时脚本 scratch/。
+不改业务代码（发现 bug 只报告）；不 git commit/push；禁止提问；密钥零经手零落地；临时脚本 scratch/；**不杀 dev server**（1420 上用户页面在用）；安装后保留不卸载。
 
-## 备注
+## 工具链
 
-占位卡，派发前补全验证数字要求与验收标准。
+```bash
+export PATH="/e/paper-ethical-reviewer/.toolchains/node/node-v22.24.0-win-x64:/e/paper-ethical-reviewer/.toolchains/cargo/bin:$PATH"
+export RUSTUP_HOME="/e/paper-ethical-reviewer/.toolchains/rustup" CARGO_HOME="/e/paper-ethical-reviewer/.toolchains/cargo"
+```
+
+## 步骤
+
+1. **重建**：先 `build-desktop.ps1 -PrecheckOnly`；若 dev server 占用致预检命中，**走手动等价步骤**（node_modules 已健康，跳过 npm ci）：pixi 环境 PyInstaller spec → dist/paper-review.exe 复制为 desktop/src-tauri/binaries/paper-review-x86_64-pc-windows-msvc.exe → `npm run tauri build`（beforeBuildCommand 自动 vite build，不需停 dev server）。NSIS 工具已缓存。记录新产物体积/时间戳/sha256。
+2. **升级安装**：若旧安装版进程在跑（tasklist 查 paper-ethical-reviewer.exe，安装目录路径者），先结束该进程（用户已授权升级；**勿动 dev/其他 node 进程**）；`/S` 静默安装覆盖；核验 exe 时间戳更新、sidecar 与 dist sha256 一致、卸载项版本 0.1.0。
+3. **CDP 核验**（WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 启动安装版）：设置「视觉审查」节默认开/150；门控——settings url/key 空+有模型 → **黄灯回退文案+开始审查 enabled**（037 生效核心证据）；关于模态/提示卡 128px/进度带同行不回归。
+4. **真实审查（廉价）**：2 页合成 PDF（scratch 既有或 040-fix 用过的 two_page_synth）vision 开跑全链路 → 报告生成、limitations 无「仅部分页面」伪影、run_meta.vision 在位。记录 tokens/耗时。真实 22 页论文留给用户自跑（040 已验）。
+5. 窗口保留可见供用户目检；报告验证矩阵与安装路径。
+
+## 验证（返回真实数字）
+
+新 NSIS 体积/时间戳/sha256；安装 exe 时间戳 > 037 提交时间；sidecar sha 一致；CDP 门控黄灯+enabled 截图或 DOM 证据；审查报告路径/verdict/tokens/耗时；limitations 伪影 0 命中。
+
+## 验收标准（组长复核）
+
+安装版含全部修复（时间戳+CDP 门控黄灯为证）；视觉设置节在位；真实审查跑通且伪影 0；密钥零落地；组长独立抽查安装目录/进程/报告/CDP。
+
+## 交付报告（≤350 字）
+
+步骤 1-5 真实数字、验证矩阵、假设与待决、bug 清单（只报告）、未做项。
