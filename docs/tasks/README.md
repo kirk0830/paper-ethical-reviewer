@@ -29,4 +29,4 @@
 | [TASK-003](TASK-003-extract-local-cache.md) | 本地文本层抽取（pypdfium2）、质量检测与 sha256 缓存 | TASK-001 | Accepted |
 | [TASK-004](TASK-004-llm-review.md) | LLM 层：schema、提示词、客户端、单次/分段审查 | TASK-001 | Accepted |
 | [TASK-005](TASK-005-cloud-ocr.md) | 云端 OCR 适配器（MinerU 主 / PaddleOCR 备）与抽取编排 | TASK-001、003 | Accepted |
-| [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | In Progress |
+| [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | Accepted |

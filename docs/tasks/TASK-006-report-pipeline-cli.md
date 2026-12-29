@@ -1,6 +1,6 @@
 # TASK-006: 报告渲染、pipeline、review/extract/config test 子命令与集成测试
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-002、TASK-003、TASK-004、TASK-005
 - 设计依据：`docs/design.md` §5、§6、§7、§8；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -134,3 +134,7 @@ paper-review config test [--config F]
 ## 交付报告格式（≤ 350 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（43 files）、`pytest -q` 320 passed；`paper-review --help` / `review --help` 正常；无 key 时 `config test --config <空>` 退出码 2；用自造 PDF 冒烟 `extract`（退出 0，输出页码锚点 Markdown，缓存目录可配置）；审阅 `report.py` / `pipeline.py` / `cli.py` 符合契约。接受的假设：report.json 的 issues 同时按严重度排序；`extract` 默认输出 `reports/extract/<stem>.md`；`RunCancelled` 名称保留（`noqa: N818`）。

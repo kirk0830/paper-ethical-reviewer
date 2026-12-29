@@ -1,0 +1,462 @@
+"""单篇与批量审查编排：抽取、LLM 审查、报告写出、事件与取消。"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from paper_ethical_reviewer.config import AppConfig, ConfigError
+from paper_ethical_reviewer.credentials import CredentialError, get_secret
+from paper_ethical_reviewer.discover import (
+    PaperSpec,
+    discover_papers,
+)
+from paper_ethical_reviewer.events import EventEmitter
+from paper_ethical_reviewer.extract.base import Extractor
+from paper_ethical_reviewer.extract.cache import ExtractCache
+from paper_ethical_reviewer.extract.local import LocalTextExtractor
+from paper_ethical_reviewer.extract.mineru_api import MinerUApiExtractor
+from paper_ethical_reviewer.extract.paddleocr_api import PaddleOcrApiExtractor
+from paper_ethical_reviewer.extract.service import extract_pdf
+from paper_ethical_reviewer.llm import (
+    LlmClient,
+    PaperDocument,
+    ReviewEngine,
+    prompt_sha256,
+)
+from paper_ethical_reviewer.report import write_report
+
+
+class RunCancelled(Exception):  # noqa: N818
+    """运行被用户取消。"""
+
+
+@dataclass(frozen=True)
+class PaperOutcome:
+    """单篇论文的处理结果。
+
+    Attributes:
+        paper_id: 论文标识。
+        status: ``"ok"`` 或 ``"failed"``。
+        report_dir: 成功时的报告目录，失败时为 None。
+        error: 失败时的错误描述，成功时为 None。
+    """
+
+    paper_id: str
+    status: str
+    report_dir: Path | None
+    error: str | None
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    """一次批量运行的结果汇总。
+
+    Attributes:
+        outcomes: 按输入顺序排列的各篇结果元组。
+    """
+
+    outcomes: tuple[PaperOutcome, ...]
+
+    @property
+    def ok_count(self) -> int:
+        """返回成功篇数。
+
+        Returns:
+            状态为 ``"ok"`` 的篇数。
+        """
+        return sum(1 for item in self.outcomes if item.status == "ok")
+
+    @property
+    def failed_count(self) -> int:
+        """返回失败篇数。
+
+        Returns:
+            状态不为 ``"ok"`` 的篇数。
+        """
+        return sum(1 for item in self.outcomes if item.status != "ok")
+
+
+def _emit(emit: EventEmitter | None, event: str, **fields: Any) -> None:
+    """在发射器存在时输出一条事件。
+
+    Args:
+        emit: 事件发射器或 None。
+        event: 事件名。
+        **fields: 事件附加字段。
+    """
+    if emit is not None:
+        emit.emit(event, **fields)
+
+
+def _check_cancel(cancel_event: threading.Event | None) -> None:
+    """在取消事件已置位时抛出 RunCancelled。
+
+    Args:
+        cancel_event: 取消事件或 None。
+
+    Raises:
+        RunCancelled: 取消事件已置位。
+    """
+    if cancel_event is not None and cancel_event.is_set():
+        raise RunCancelled()
+
+
+def _safe_secret(name: str) -> str | None:
+    """读取密钥，失败或为空时返回 None。
+
+    Args:
+        name: 密钥名。
+
+    Returns:
+        去除首尾空白后的密钥；不可用时为 None。
+    """
+    try:
+        value = get_secret(name)
+    except CredentialError:
+        return None
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped if stripped else None
+
+
+def build_llm_client(
+    cfg: AppConfig,
+    *,
+    api_key_override: str | None = None,
+) -> LlmClient:
+    """按配置与密钥构造 LLM 客户端。
+
+    Args:
+        cfg: 应用配置。
+        api_key_override: 命令行传入的密钥覆盖值；None 时读取凭据。
+
+    Returns:
+        构造好的 LlmClient。
+
+    Raises:
+        ConfigError: base_url/model 为空，或 LLM 密钥缺失/读取失败。
+    """
+    base_url = cfg.llm.base_url.strip()
+    model = cfg.llm.model.strip()
+    if not base_url:
+        raise ConfigError("未配置 llm.base_url，请用 config set 设置。")
+    if not model:
+        raise ConfigError("未配置 llm.model，请用 config set 设置。")
+    if api_key_override is not None:
+        api_key = api_key_override.strip()
+    else:
+        try:
+            secret = get_secret("llm.api_key")
+        except CredentialError as exc:
+            raise ConfigError(str(exc)) from exc
+        api_key = (secret or "").strip()
+    if not api_key:
+        raise ConfigError(
+            "未配置 LLM 密钥，请用 config set-key llm.api_key 设置。"
+        )
+    return LlmClient(
+        base_url,
+        api_key,
+        model,
+        reasoning_effort=cfg.llm.reasoning_effort,
+        timeout_s=cfg.llm.timeout_s,
+        max_retries=cfg.llm.max_retries,
+    )
+
+
+def build_cloud_extractors(cfg: AppConfig) -> dict[str, Extractor]:
+    """按可用凭据构造云端 OCR 抽取器映射。
+
+    Args:
+        cfg: 应用配置（当前未使用，保留扩展位置）。
+
+    Returns:
+        后端名到抽取器的映射；缺少 token 的后端不创建。
+    """
+    extractors: dict[str, Extractor] = {}
+    mineru_token = _safe_secret("ocr.mineru.token")
+    if mineru_token:
+        extractors["mineru"] = MinerUApiExtractor(mineru_token)
+    paddle_key = _safe_secret("ocr.paddleocr.api_key")
+    if paddle_key:
+        extractors["paddleocr"] = PaddleOcrApiExtractor(paddle_key)
+    return extractors
+
+
+def cloud_order(cfg: AppConfig) -> list[str]:
+    """计算云端 OCR 主备尝试顺序。
+
+    Args:
+        cfg: 应用配置。
+
+    Returns:
+        主后端在前、降级后端非空且不同时追加在后。
+    """
+    order = [cfg.ocr.cloud_provider]
+    fallback = cfg.ocr.fallback_provider
+    if fallback and fallback != cfg.ocr.cloud_provider:
+        order.append(fallback)
+    return order
+
+
+def review_paper(
+    paper: PaperSpec,
+    *,
+    cfg: AppConfig,
+    prompt: str,
+    output_dir: Path,
+    cache: ExtractCache,
+    llm_client: LlmClient,
+    cloud_extractors: Mapping[str, Extractor],
+    no_cache: bool = False,
+    ocr_mode: str | None = None,
+    emit: EventEmitter | None = None,
+    cancel_event: threading.Event | None = None,
+) -> PaperOutcome:
+    """审查单篇论文：抽取各文档、调用 LLM、写出报告。
+
+    Args:
+        paper: 论文规格。
+        cfg: 应用配置。
+        prompt: 审查标准文本。
+        output_dir: 报告根目录。
+        cache: 抽取结果缓存。
+        llm_client: LLM 客户端。
+        cloud_extractors: 云端 OCR 抽取器映射。
+        no_cache: 为 True 时忽略抽取缓存。
+        ocr_mode: 抽取模式覆盖；None 时使用配置值。
+        emit: 事件发射器或 None。
+        cancel_event: 取消事件或 None。
+
+    Returns:
+        成功的 PaperOutcome。
+
+    Raises:
+        RunCancelled: 取消事件已置位。
+        ExtractionError: 文档文本抽取失败。
+        Exception: LLM 调用、解析或报告写出的异常原样抛出。
+    """
+    _check_cancel(cancel_event)
+    mode = ocr_mode if ocr_mode is not None else cfg.ocr.mode
+    order = cloud_order(cfg)
+    _emit(
+        emit,
+        "paper_started",
+        paper_id=paper.paper_id,
+        files=[doc.path.name for doc in paper.documents],
+    )
+    documents: list[PaperDocument] = []
+    extraction_meta: list[dict[str, Any]] = []
+    for doc in paper.documents:
+        _check_cancel(cancel_event)
+        filename = doc.path.name
+        _emit(emit, "extract_started", file=filename, role=doc.role)
+        outcome = extract_pdf(
+            doc.path,
+            doc.sha256,
+            mode=mode,
+            cache=cache,
+            local=LocalTextExtractor(),
+            cloud_extractors=cloud_extractors,
+            cloud_order=order,
+            no_cache=no_cache,
+        )
+        result = outcome.result
+        extraction_meta.append(
+            {
+                "file": filename,
+                "backend": outcome.backend,
+                "cache_hit": outcome.cache_hit,
+                "pages": result.pages,
+                "quality_ok": result.quality_ok,
+            }
+        )
+        _emit(
+            emit,
+            "extract_finished",
+            file=filename,
+            backend=outcome.backend,
+            cache_hit=outcome.cache_hit,
+            pages=result.pages,
+            quality_ok=result.quality_ok,
+        )
+        documents.append(
+            PaperDocument(
+                role=doc.role,
+                filename=filename,
+                markdown=result.markdown,
+            )
+        )
+        _check_cancel(cancel_event)
+    _emit(emit, "llm_started", model=cfg.llm.model)
+    engine = ReviewEngine(
+        llm_client,
+        context_window=cfg.llm.context_window,
+    )
+    started = time.perf_counter()
+    review_result, meta = engine.review(prompt, documents)
+    duration_s = time.perf_counter() - started
+    _check_cancel(cancel_event)
+    _emit(
+        emit,
+        "llm_finished",
+        mode=meta.mode,
+        calls=meta.calls,
+        prompt_tokens=meta.usage.prompt_tokens,
+        completion_tokens=meta.usage.completion_tokens,
+    )
+    run_meta: dict[str, Any] = {
+        "model": cfg.llm.model,
+        "reasoning_effort": cfg.llm.reasoning_effort,
+        "prompt_sha256": prompt_sha256(prompt),
+        "mode": meta.mode,
+        "usage": {
+            "prompt_tokens": meta.usage.prompt_tokens,
+            "completion_tokens": meta.usage.completion_tokens,
+        },
+        "duration_s": round(duration_s, 3),
+        "extraction": extraction_meta,
+    }
+    llm_raw = "\n\n".join(meta.raw_outputs)
+    report_dir = write_report(
+        output_dir,
+        paper,
+        review_result,
+        run_meta,
+        llm_raw,
+    )
+    _emit(
+        emit,
+        "report_written",
+        paper_id=paper.paper_id,
+        report_dir=str(report_dir),
+    )
+    _emit(
+        emit,
+        "paper_finished",
+        paper_id=paper.paper_id,
+        status="ok",
+    )
+    return PaperOutcome(
+        paper_id=paper.paper_id,
+        status="ok",
+        report_dir=report_dir,
+        error=None,
+    )
+
+
+def run_review(
+    paths: Sequence[Path],
+    *,
+    cfg: AppConfig,
+    prompt: str,
+    output_dir: Path,
+    cache_root: Path,
+    llm_client: LlmClient | None = None,
+    cloud_extractors: Mapping[str, Extractor] | None = None,
+    no_cache: bool = False,
+    ocr_mode: str | None = None,
+    batch: bool = False,
+    emit: EventEmitter | None = None,
+    cancel_event: threading.Event | None = None,
+) -> RunSummary:
+    """发现论文并串行审查，失败隔离，支持取消。
+
+    Args:
+        paths: 输入路径序列。
+        cfg: 应用配置。
+        prompt: 审查标准文本。
+        output_dir: 报告根目录。
+        cache_root: 抽取缓存根目录。
+        llm_client: 可注入的 LLM 客户端；None 时按配置构建。
+        cloud_extractors: 可注入的云端抽取器映射；None 时按凭据构建。
+        no_cache: 为 True 时忽略抽取缓存。
+        ocr_mode: 抽取模式覆盖；None 时使用配置值。
+        batch: 是否启用二级文件夹批处理模式。
+        emit: 事件发射器或 None。
+        cancel_event: 取消事件或 None。
+
+    Returns:
+        含各篇结果的 RunSummary。
+
+    Raises:
+        DiscoverError: 输入路径无法解析（未捕获，直接抛出）。
+        ConfigError: 临时构建 LLM 客户端失败。
+        RunCancelled: 运行被取消。
+    """
+    papers = discover_papers(paths, batch=batch)
+    if llm_client is None:
+        llm_client = build_llm_client(cfg)
+    if cloud_extractors is None:
+        cloud_extractors = build_cloud_extractors(cfg)
+    cache = ExtractCache(cache_root)
+    _emit(
+        emit,
+        "run_started",
+        count=len(papers),
+        papers=[paper.paper_id for paper in papers],
+    )
+    outcomes: list[PaperOutcome] = []
+    ok_count = 0
+    failed_count = 0
+    try:
+        for paper in papers:
+            _check_cancel(cancel_event)
+            try:
+                outcome = review_paper(
+                    paper,
+                    cfg=cfg,
+                    prompt=prompt,
+                    output_dir=output_dir,
+                    cache=cache,
+                    llm_client=llm_client,
+                    cloud_extractors=cloud_extractors,
+                    no_cache=no_cache,
+                    ocr_mode=ocr_mode,
+                    emit=emit,
+                    cancel_event=cancel_event,
+                )
+            except RunCancelled:
+                raise
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+                outcome = PaperOutcome(
+                    paper_id=paper.paper_id,
+                    status="failed",
+                    report_dir=None,
+                    error=error,
+                )
+                _emit(
+                    emit,
+                    "paper_failed",
+                    paper_id=paper.paper_id,
+                    error=error,
+                )
+            outcomes.append(outcome)
+            if outcome.status == "ok":
+                ok_count += 1
+            else:
+                failed_count += 1
+    except RunCancelled:
+        _emit(
+            emit,
+            "run_finished",
+            ok=ok_count,
+            failed=failed_count,
+            cancelled=True,
+        )
+        raise
+    _emit(
+        emit,
+        "run_finished",
+        ok=ok_count,
+        failed=failed_count,
+        cancelled=False,
+    )
+    return RunSummary(outcomes=tuple(outcomes))

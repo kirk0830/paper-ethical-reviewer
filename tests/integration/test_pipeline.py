@@ -1,0 +1,686 @@
+"""审查 pipeline 集成测试：自造 PDF + MockTransport 假 LLM。"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import httpx
+import pytest
+
+from paper_ethical_reviewer import pipeline
+from paper_ethical_reviewer.config import AppConfig, ConfigError
+from paper_ethical_reviewer.discover import discover_papers
+from paper_ethical_reviewer.events import EventEmitter
+from paper_ethical_reviewer.extract.base import (
+    ExtractionResult,
+    Extractor,
+)
+from paper_ethical_reviewer.extract.local import LocalTextExtractor
+from paper_ethical_reviewer.extract.mineru_api import MinerUApiExtractor
+from paper_ethical_reviewer.llm import LlmClient, prompt_sha256
+from paper_ethical_reviewer.pipeline import (
+    RunCancelled,
+    build_cloud_extractors,
+    build_llm_client,
+    cloud_order,
+    run_review,
+)
+
+pytestmark = pytest.mark.integration
+
+_PROMPT = "审查标准文本"
+_REVIEW_CONTENT = json.dumps(
+    {
+        "verdict": {"risk_level": "low", "summary": "总体风险较低"},
+        "issues": [
+            {
+                "category": "data",
+                "severity": "major",
+                "title": "数据描述不完整",
+                "description": "问题描述",
+                "evidence": [
+                    {
+                        "document": "paper.pdf",
+                        "location": "p.1",
+                        "quote": "First line",
+                    }
+                ],
+                "rationale": "理由",
+                "suggestion": "建议",
+            }
+        ],
+    },
+    ensure_ascii=False,
+)
+
+
+def _load_pdf_factory() -> ModuleType:
+    """从 fixtures 目录加载自造 PDF 工厂模块。
+
+    Returns:
+        已执行的 pdf_factory 模块。
+    """
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "pdf_factory.py"
+    spec = importlib.util.spec_from_file_location("pdf_factory", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("无法加载 pdf_factory")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_factory = _load_pdf_factory()
+
+
+def _cfg(
+    *,
+    ocr_mode: str = "auto",
+    cloud_provider: str = "mineru",
+    fallback: str = "paddleocr",
+) -> AppConfig:
+    """构造测试用配置。
+
+    Args:
+        ocr_mode: OCR 模式。
+        cloud_provider: 云端主后端。
+        fallback: 云端降级后端。
+
+    Returns:
+        应用配置实例。
+    """
+    return AppConfig(
+        llm={
+            "base_url": "https://api.example.com/v1",
+            "model": "test-model",
+            "reasoning_effort": "high",
+        },
+        ocr={
+            "mode": ocr_mode,
+            "cloud_provider": cloud_provider,
+            "fallback_provider": fallback,
+        },
+    )
+
+
+def _chat_response(
+    content: str = _REVIEW_CONTENT,
+    *,
+    prompt_tokens: int = 11,
+    completion_tokens: int = 7,
+) -> httpx.Response:
+    """构造成功的 chat completions 响应。
+
+    Args:
+        content: choices[0].message.content。
+        prompt_tokens: 输入 token 数。
+        completion_tokens: 输出 token 数。
+
+    Returns:
+        HTTP 200 响应。
+    """
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": content,
+                    }
+                }
+            ],
+            "model": "test-model",
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            },
+        },
+    )
+
+
+def _make_client(
+    handler: Callable[[httpx.Request], httpx.Response] | None = None,
+) -> tuple[LlmClient, list[httpx.Request]]:
+    """构造带 MockTransport 的 LlmClient。
+
+    Args:
+        handler: MockTransport 处理函数；None 时恒返回合法审查 JSON。
+
+    Returns:
+        元组 ``(client, requests)``。
+    """
+    requests: list[httpx.Request] = []
+
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if handler is None:
+            return _chat_response()
+        return handler(request)
+
+    client = LlmClient(
+        "https://api.example.com/v1",
+        "sk-test-secret",
+        "test-model",
+        transport=httpx.MockTransport(wrapped),
+        sleep=lambda _seconds: None,
+        max_retries=0,
+    )
+    return client, requests
+
+
+def _new_emitter() -> tuple[EventEmitter, io.StringIO]:
+    """构造写入内存流的发射器。
+
+    Returns:
+        元组 ``(emitter, stream)``。
+    """
+    stream = io.StringIO()
+    return EventEmitter(stream=stream), stream
+
+
+def _events(stream: io.StringIO) -> list[dict[str, Any]]:
+    """解析 NDJSON 事件流。
+
+    Args:
+        stream: 事件写入的内存流。
+
+    Returns:
+        事件字典列表。
+    """
+    return [json.loads(line) for line in stream.getvalue().splitlines()]
+
+
+def _write_pdf(path: Path, data: bytes) -> str:
+    """写入 PDF 并返回 sha256。
+
+    Args:
+        path: 目标路径。
+        data: PDF 字节。
+
+    Returns:
+        sha256 十六进制摘要。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_single_paper_success_and_report_fields(tmp_path: Path) -> None:
+    """单篇成功：报告三文件存在、字段正确、首次 cache_hit=False。"""
+    pdf_path = tmp_path / "paper.pdf"
+    sha256 = _write_pdf(pdf_path, _factory.single_column_pdf())
+    out_root = tmp_path / "reports"
+    cache_root = tmp_path / "cache"
+    client, requests = _make_client()
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    assert summary.failed_count == 0
+    outcome = summary.outcomes[0]
+    paper_id = discover_papers([pdf_path])[0].paper_id
+    assert outcome.status == "ok"
+    assert outcome.error is None
+    assert outcome.paper_id == paper_id
+    report_dir = out_root / paper_id
+    assert outcome.report_dir == report_dir
+    assert (report_dir / "report.json").is_file()
+    assert (report_dir / "report.md").is_file()
+    assert (report_dir / "llm_raw.txt").read_text(encoding="utf-8") == (
+        _REVIEW_CONTENT
+    )
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["schema_version"] == "1.0"
+    assert data["paper"] == {
+        "id": paper_id,
+        "documents": [{"file": "paper.pdf", "role": "main", "sha256": sha256}],
+    }
+    assert data["verdict"] == {
+        "risk_level": "low",
+        "summary": "总体风险较低",
+    }
+    assert len(data["issues"]) == 1
+    assert data["issues"][0]["title"] == "数据描述不完整"
+    run = data["run"]
+    assert run["model"] == "test-model"
+    assert run["reasoning_effort"] == "high"
+    assert run["prompt_sha256"] == prompt_sha256(_PROMPT)
+    assert run["mode"] == "single"
+    assert run["usage"] == {"prompt_tokens": 11, "completion_tokens": 7}
+    assert isinstance(run["duration_s"], (int, float))
+    assert run["extraction"] == [
+        {
+            "file": "paper.pdf",
+            "backend": "pypdfium2",
+            "cache_hit": False,
+            "pages": 1,
+            "quality_ok": True,
+        }
+    ]
+    events = _events(stream)
+    extract_finished = [
+        event for event in events if event["event"] == "extract_finished"
+    ]
+    assert len(extract_finished) == 1
+    assert extract_finished[0]["cache_hit"] is False
+    assert len(requests) == 1
+    body = json.loads(requests[0].content.decode("utf-8"))
+    assert body["messages"][0]["role"] == "system"
+    assert (
+        "First line of the single column page."
+        in (body["messages"][1]["content"])
+    )
+    assert "审查标准文本" in body["messages"][1]["content"]
+
+
+def test_second_run_uses_cache_without_local_extract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """再次运行命中缓存：cache_hit=True 且不再调用本地抽取器。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    out_root = tmp_path / "reports"
+    cache_root = tmp_path / "cache"
+    client, _requests = _make_client()
+    first_summary = run_review(
+        [pdf_path],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert first_summary.ok_count == 1
+
+    calls: list[Path] = []
+
+    class _NoExtractLocal:
+        """缓存命中时不应被调用的本地抽取器替身。"""
+
+        name = LocalTextExtractor.name
+        version = LocalTextExtractor.version
+
+        def extract(self, pdf_path: Path) -> ExtractionResult:
+            """记录被调用并报错，用于确认缓存命中路径。"""
+            calls.append(pdf_path)
+            raise AssertionError("缓存命中时不应调用本地抽取器")
+
+    monkeypatch.setattr(pipeline, "LocalTextExtractor", _NoExtractLocal)
+    emitter, stream = _new_emitter()
+    second_summary = run_review(
+        [pdf_path],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=cache_root,
+        llm_client=client,
+        cloud_extractors={},
+        emit=emitter,
+    )
+    assert calls == []
+    assert second_summary.ok_count == 1
+    events = _events(stream)
+    extract_finished = [
+        event for event in events if event["event"] == "extract_finished"
+    ]
+    assert extract_finished[0]["cache_hit"] is True
+    report_dir = second_summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["run"]["extraction"][0]["cache_hit"] is True
+
+
+def test_event_sequence_and_ndjson(tmp_path: Path) -> None:
+    """事件顺序符合契约且每行可被 json.loads 解析。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    out_root = tmp_path / "reports"
+    client, _requests = _make_client()
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    lines = stream.getvalue().splitlines()
+    events = [json.loads(line) for line in lines]
+    names = [event["event"] for event in events]
+    assert names == [
+        "run_started",
+        "paper_started",
+        "extract_started",
+        "extract_finished",
+        "llm_started",
+        "llm_finished",
+        "report_written",
+        "paper_finished",
+        "run_finished",
+    ]
+    paper_id = summary.outcomes[0].paper_id
+    report_dir = out_root / paper_id
+    by_name = {event["event"]: event for event in events}
+    assert by_name["run_started"]["count"] == 1
+    assert by_name["run_started"]["papers"] == [paper_id]
+    assert by_name["paper_started"]["paper_id"] == paper_id
+    assert by_name["paper_started"]["files"] == ["paper.pdf"]
+    assert by_name["extract_started"]["file"] == "paper.pdf"
+    assert by_name["extract_started"]["role"] == "main"
+    assert by_name["extract_finished"]["backend"] == "pypdfium2"
+    assert by_name["extract_finished"]["pages"] == 1
+    assert by_name["extract_finished"]["quality_ok"] is True
+    assert by_name["llm_started"]["model"] == "test-model"
+    assert by_name["llm_finished"] == {
+        "event": "llm_finished",
+        "mode": "single",
+        "calls": 1,
+        "prompt_tokens": 11,
+        "completion_tokens": 7,
+    }
+    assert by_name["report_written"]["paper_id"] == paper_id
+    assert by_name["report_written"]["report_dir"] == str(report_dir)
+    assert by_name["paper_finished"]["status"] == "ok"
+    assert by_name["run_finished"] == {
+        "event": "run_finished",
+        "ok": 1,
+        "failed": 0,
+        "cancelled": False,
+    }
+
+
+def test_batch_failure_isolation(tmp_path: Path) -> None:
+    """批处理中损坏 PDF 与 LLM 报错仅使该篇失败，其余继续。"""
+    root = tmp_path / "papers"
+    _write_pdf(root / "a_ok" / "main.pdf", _factory.single_column_pdf())
+    _write_pdf(root / "b_broken" / "main.pdf", _factory.broken_pdf())
+    _write_pdf(root / "c_llm" / "main.pdf", _factory.two_column_pdf())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        user_content = body["messages"][1]["content"]
+        if "Left column" in user_content:
+            return httpx.Response(500, json={"error": "server down"})
+        return _chat_response()
+
+    client, requests = _make_client(handler)
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [root],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "reports",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+        batch=True,
+        emit=emitter,
+    )
+    assert [item.status for item in summary.outcomes] == [
+        "ok",
+        "failed",
+        "failed",
+    ]
+    assert summary.ok_count == 1
+    assert summary.failed_count == 2
+    ok_outcome, broken_outcome, llm_outcome = summary.outcomes
+    assert ok_outcome.report_dir is not None
+    assert broken_outcome.report_dir is None
+    assert broken_outcome.error
+    assert llm_outcome.report_dir is None
+    assert llm_outcome.error is not None
+    assert "HTTP 500" in llm_outcome.error
+    assert len(requests) == 2
+    events = _events(stream)
+    failed_events = [
+        event for event in events if event["event"] == "paper_failed"
+    ]
+    assert {event["paper_id"] for event in failed_events} == {
+        broken_outcome.paper_id,
+        llm_outcome.paper_id,
+    }
+    assert all(event["error"] for event in failed_events)
+    run_finished = [e for e in events if e["event"] == "run_finished"][-1]
+    assert run_finished["ok"] == 1
+    assert run_finished["failed"] == 2
+    assert run_finished["cancelled"] is False
+
+
+def test_cancel_event_raises_run_cancelled(tmp_path: Path) -> None:
+    """预设取消事件时抛出 RunCancelled 并输出 cancelled 事件。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    client, requests = _make_client()
+    cancel_event = threading.Event()
+    cancel_event.set()
+    emitter, stream = _new_emitter()
+    with pytest.raises(RunCancelled):
+        run_review(
+            [pdf_path],
+            cfg=_cfg(),
+            prompt=_PROMPT,
+            output_dir=tmp_path / "reports",
+            cache_root=tmp_path / "cache",
+            llm_client=client,
+            cloud_extractors={},
+            emit=emitter,
+            cancel_event=cancel_event,
+        )
+    assert requests == []
+    events = _events(stream)
+    assert [event["event"] for event in events] == [
+        "run_started",
+        "run_finished",
+    ]
+    assert events[-1]["cancelled"] is True
+    assert events[-1]["ok"] == 0
+    assert events[-1]["failed"] == 0
+    assert not (tmp_path / "reports").exists()
+
+
+def test_ocr_mode_override(tmp_path: Path) -> None:
+    """ocr_mode 参数覆盖配置中的 ocr.mode（双向验证）。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    client, _requests = _make_client()
+    emitter_local, stream_local = _new_emitter()
+    local_summary = run_review(
+        [pdf_path],
+        cfg=_cfg(ocr_mode="always"),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out_local",
+        cache_root=tmp_path / "cache_local",
+        llm_client=client,
+        cloud_extractors={},
+        ocr_mode="local",
+        emit=emitter_local,
+    )
+    assert local_summary.ok_count == 1
+    local_events = _events(stream_local)
+    local_finished = [
+        event for event in local_events if event["event"] == "extract_finished"
+    ]
+    assert local_finished[0]["backend"] == "pypdfium2"
+
+    class _FakeCloud:
+        """注入的假云端抽取器。"""
+
+        name = "mineru-api"
+        version = "1"
+
+        def extract(self, pdf_path: Path) -> ExtractionResult:
+            """返回固定的云端抽取结果。"""
+            del pdf_path
+            return ExtractionResult(
+                markdown="<!-- page: 1 -->\nCloud extracted text",
+                pages=1,
+                backend="mineru-api",
+                backend_version="1",
+                quality_ok=True,
+            )
+
+    fake_cloud: dict[str, Extractor] = {"mineru": _FakeCloud()}
+    emitter_cloud, stream_cloud = _new_emitter()
+    cloud_summary = run_review(
+        [pdf_path],
+        cfg=_cfg(ocr_mode="local"),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out_cloud",
+        cache_root=tmp_path / "cache_cloud",
+        llm_client=client,
+        cloud_extractors=fake_cloud,
+        ocr_mode="always",
+        emit=emitter_cloud,
+    )
+    assert cloud_summary.ok_count == 1
+    cloud_events = _events(stream_cloud)
+    cloud_finished = [
+        event for event in cloud_events if event["event"] == "extract_finished"
+    ]
+    assert cloud_finished[0]["backend"] == "mineru-api"
+    report_dir = cloud_summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["run"]["extraction"][0]["backend"] == "mineru-api"
+
+
+def test_no_cache_forces_reextraction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """no_cache=False 命中缓存，no_cache=True 强制重抽。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _factory.single_column_pdf())
+    cache_root = tmp_path / "cache"
+    out_root = tmp_path / "reports"
+    calls: list[Path] = []
+    real_local = LocalTextExtractor()
+
+    class _CountingLocal:
+        """记录 extract 调用次数的本地抽取器包装。"""
+
+        name = LocalTextExtractor.name
+        version = LocalTextExtractor.version
+
+        def extract(self, pdf_path: Path) -> ExtractionResult:
+            """记录调用并委托真实本地抽取器。"""
+            calls.append(Path(pdf_path))
+            return real_local.extract(pdf_path)
+
+    monkeypatch.setattr(pipeline, "LocalTextExtractor", _CountingLocal)
+    client, _requests = _make_client()
+
+    def run_once(*, no_cache: bool) -> dict[str, Any]:
+        """运行一次并返回 extract_finished 事件。"""
+        emitter, stream = _new_emitter()
+        summary = run_review(
+            [pdf_path],
+            cfg=_cfg(),
+            prompt=_PROMPT,
+            output_dir=out_root,
+            cache_root=cache_root,
+            llm_client=client,
+            cloud_extractors={},
+            no_cache=no_cache,
+            emit=emitter,
+        )
+        assert summary.ok_count == 1
+        events = _events(stream)
+        return next(
+            event for event in events if event["event"] == "extract_finished"
+        )
+
+    first = run_once(no_cache=False)
+    second = run_once(no_cache=False)
+    third = run_once(no_cache=True)
+    assert len(calls) == 2
+    assert first["cache_hit"] is False
+    assert second["cache_hit"] is True
+    assert third["cache_hit"] is False
+
+
+def test_build_llm_client_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """build_llm_client 校验配置与密钥，支持调用方覆盖密钥。"""
+    cfg = _cfg()
+    monkeypatch.setattr(pipeline, "get_secret", lambda name: None)
+    with pytest.raises(ConfigError):
+        build_llm_client(cfg)
+
+    override_cfg = cfg.model_copy(deep=True)
+    override_cfg.llm.base_url = ""
+    with pytest.raises(ConfigError):
+        build_llm_client(override_cfg, api_key_override="sk-x")
+
+    model_cfg = cfg.model_copy(deep=True)
+    model_cfg.llm.model = ""
+    with pytest.raises(ConfigError):
+        build_llm_client(model_cfg, api_key_override="sk-x")
+
+    def fail_secret(name: str) -> str | None:
+        raise AssertionError("提供覆盖密钥时不应读取凭据")
+
+    monkeypatch.setattr(pipeline, "get_secret", fail_secret)
+    client = build_llm_client(cfg, api_key_override="sk-override")
+    assert isinstance(client, LlmClient)
+    with pytest.raises(ConfigError):
+        build_llm_client(cfg, api_key_override="")
+
+
+def test_build_cloud_extractors_skips_missing_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """build_cloud_extractors 仅为有凭据的后端创建抽取器。"""
+    secrets: dict[str, str | None] = {
+        "ocr.mineru.token": "mineru-token",
+        "ocr.paddleocr.api_key": None,
+    }
+    monkeypatch.setattr(
+        pipeline,
+        "get_secret",
+        lambda name: secrets[name],
+    )
+    extractors = build_cloud_extractors(_cfg())
+    assert set(extractors) == {"mineru"}
+    assert isinstance(extractors["mineru"], MinerUApiExtractor)
+
+    secrets["ocr.mineru.token"] = None
+    assert build_cloud_extractors(_cfg()) == {}
+
+    secrets["ocr.paddleocr.api_key"] = "paddle-key"
+    extractors = build_cloud_extractors(_cfg())
+    assert set(extractors) == {"paddleocr"}
+
+
+def test_cloud_order_contract() -> None:
+    """cloud_order 按主后端与降级后端规则生成顺序。"""
+    assert cloud_order(_cfg()) == ["mineru", "paddleocr"]
+    assert cloud_order(_cfg(fallback="")) == ["mineru"]
+    assert cloud_order(_cfg(fallback="mineru")) == ["mineru"]
+    assert cloud_order(_cfg(cloud_provider="paddleocr", fallback="mineru")) == [
+        "paddleocr",
+        "mineru",
+    ]

@@ -1,6 +1,9 @@
 """paper-review 命令行入口。"""
 
+import hashlib
+import json
 import sys
+import threading
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -11,6 +14,7 @@ from paper_ethical_reviewer import __version__
 from paper_ethical_reviewer.config import (
     ConfigError,
     default_config_path,
+    effective_cache_root,
     load_config,
     save_config,
     set_value,
@@ -21,6 +25,23 @@ from paper_ethical_reviewer.credentials import (
     get_secret,
     set_secret,
 )
+from paper_ethical_reviewer.discover import DiscoverError
+from paper_ethical_reviewer.events import create_emitter
+from paper_ethical_reviewer.extract import (
+    ExtractionError,
+    extract_pdf,
+)
+from paper_ethical_reviewer.extract.cache import ExtractCache
+from paper_ethical_reviewer.extract.local import LocalTextExtractor
+from paper_ethical_reviewer.llm import LlmError, PromptError, load_prompt
+from paper_ethical_reviewer.pipeline import (
+    RunCancelled,
+    RunSummary,
+    build_cloud_extractors,
+    build_llm_client,
+    cloud_order,
+    run_review,
+)
 
 app = typer.Typer(add_completion=False, help="学术论文伦理审查工具。")
 config_app = typer.Typer(add_completion=False, help="查看与修改配置及密钥。")
@@ -30,6 +51,8 @@ ConfigOption = Annotated[
     Path | None,
     typer.Option("--config", help="配置文件路径。"),
 ]
+
+_OCR_MODES = ("auto", "always", "local")
 
 
 def _exit_with_error(message: str) -> NoReturn:
@@ -123,6 +146,297 @@ def config_show(
             configured = False
         state = "已配置" if configured else "未配置"
         typer.echo(f"# secret {name}: {state}")
+
+
+def _sha256_file(path: Path) -> str:
+    """计算文件的 SHA-256 十六进制摘要。
+
+    Args:
+        path: 目标文件路径。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        OSError: 文件无法读取。
+    """
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _cancel_listener(cancel_event: threading.Event) -> None:
+    """后台线程：读取 stdin 行，遇到取消命令时置位取消事件。
+
+    Args:
+        cancel_event: 待置位的取消事件。
+    """
+    stream = sys.stdin
+    if stream is None:
+        return
+    try:
+        for line in stream:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("cmd") == "cancel":
+                cancel_event.set()
+                return
+    except Exception:
+        return
+
+
+def _human_echo(message: str, *, to_stderr: bool) -> None:
+    """输出人类可读日志。
+
+    Args:
+        message: 日志文本。
+        to_stderr: 为 True 时写到 stderr（``--events -`` 模式）。
+    """
+    typer.echo(message, err=to_stderr)
+
+
+def _print_summary(summary: RunSummary, *, to_stderr: bool) -> None:
+    """输出每篇状态与成功/失败计数。
+
+    Args:
+        summary: 批量运行结果汇总。
+        to_stderr: 为 True 时写到 stderr。
+    """
+    for outcome in summary.outcomes:
+        if outcome.status == "ok":
+            _human_echo(
+                f"[成功] {outcome.paper_id} -> {outcome.report_dir}",
+                to_stderr=to_stderr,
+            )
+        else:
+            _human_echo(
+                f"[失败] {outcome.paper_id}: {outcome.error}",
+                to_stderr=to_stderr,
+            )
+    _human_echo(
+        f"完成：成功 {summary.ok_count} 篇，失败 {summary.failed_count} 篇",
+        to_stderr=to_stderr,
+    )
+
+
+@app.command("review")
+def review(
+    paths: Annotated[
+        list[Path], typer.Argument(help="待审查的 PDF 文件或论文目录。")
+    ],
+    out: Annotated[
+        Path | None, typer.Option("--out", help="报告输出根目录。")
+    ] = None,
+    prompt_file: Annotated[
+        Path | None,
+        typer.Option("--prompt-file", help="审查标准文件路径。"),
+    ] = None,
+    prompt: Annotated[
+        str | None, typer.Option("--prompt", help="审查标准文本。")
+    ] = None,
+    ocr: Annotated[
+        str | None,
+        typer.Option("--ocr", help="抽取模式：auto|always|local。"),
+    ] = None,
+    no_cache: Annotated[
+        bool,
+        typer.Option("--no-cache", help="忽略抽取缓存强制重抽。"),
+    ] = False,
+    batch: Annotated[
+        bool,
+        typer.Option("--batch", help="启用二级文件夹批处理模式。"),
+    ] = False,
+    config: ConfigOption = None,
+    events: Annotated[
+        str | None,
+        typer.Option("--events", help="事件输出：- 为 stdout，或文件路径。"),
+    ] = None,
+    base_url: Annotated[
+        str | None,
+        typer.Option("--base-url", help="覆盖 llm.base_url（仅本次运行）。"),
+    ] = None,
+    api_key: Annotated[
+        str | None,
+        typer.Option("--api-key", help="覆盖 LLM 密钥（仅本次运行）。"),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help="覆盖 llm.model（仅本次运行）。"),
+    ] = None,
+    reasoning_effort: Annotated[
+        str | None,
+        typer.Option(
+            "--reasoning-effort",
+            help="覆盖 llm.reasoning_effort（仅本次运行）。",
+        ),
+    ] = None,
+) -> None:
+    """审查一篇或多篇论文并写出报告。"""
+    if prompt is not None and prompt_file is not None:
+        _exit_with_error("--prompt 与 --prompt-file 不能同时使用")
+    try:
+        cfg = load_config(config)
+    except ConfigError as exc:
+        _exit_with_error(str(exc))
+    if base_url is not None:
+        cfg.llm.base_url = base_url
+    if model is not None:
+        cfg.llm.model = model
+    if reasoning_effort is not None:
+        cfg.llm.reasoning_effort = reasoning_effort
+    if ocr is not None:
+        if ocr not in _OCR_MODES:
+            _exit_with_error(f"--ocr 仅允许 auto|always|local，收到: {ocr!r}")
+        cfg.ocr.mode = ocr
+    try:
+        prompt_text = load_prompt(
+            prompt_text=prompt,
+            prompt_file=prompt_file,
+        )
+    except PromptError as exc:
+        _exit_with_error(str(exc))
+    try:
+        client = build_llm_client(cfg, api_key_override=api_key)
+    except ConfigError as exc:
+        _exit_with_error(str(exc))
+    try:
+        emitter = create_emitter(events)
+    except OSError as exc:
+        _exit_with_error(f"无法打开事件输出：{exc}")
+    to_stderr = events == "-"
+    output_dir = out if out is not None else Path(cfg.paths.output_dir)
+    cancel_event = threading.Event()
+    if events == "-":
+        listener = threading.Thread(
+            target=_cancel_listener,
+            args=(cancel_event,),
+            daemon=True,
+        )
+        listener.start()
+    try:
+        try:
+            summary = run_review(
+                paths,
+                cfg=cfg,
+                prompt=prompt_text,
+                output_dir=output_dir,
+                cache_root=effective_cache_root(cfg),
+                llm_client=client,
+                cloud_extractors=None,
+                no_cache=no_cache,
+                ocr_mode=ocr,
+                batch=batch,
+                emit=emitter,
+                cancel_event=cancel_event,
+            )
+        except RunCancelled:
+            _human_echo("已取消审查。", to_stderr=to_stderr)
+            raise typer.Exit(code=130) from None
+        except (ConfigError, DiscoverError, CredentialError) as exc:
+            _exit_with_error(str(exc))
+    finally:
+        if emitter is not None:
+            emitter.close()
+    _print_summary(summary, to_stderr=to_stderr)
+    if summary.failed_count > 0:
+        raise typer.Exit(code=1)
+
+
+@app.command("extract")
+def extract(
+    pdf: Annotated[Path, typer.Argument(help="待抽取文本的 PDF 文件。")],
+    ocr: Annotated[
+        str | None,
+        typer.Option("--ocr", help="抽取模式：auto|always|local。"),
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Markdown 输出文件路径。"),
+    ] = None,
+    no_cache: Annotated[
+        bool,
+        typer.Option("--no-cache", help="忽略抽取缓存强制重抽。"),
+    ] = False,
+    config: ConfigOption = None,
+) -> None:
+    """调试：对单个 PDF 运行文本抽取并输出 Markdown。"""
+    try:
+        cfg = load_config(config)
+    except ConfigError as exc:
+        _exit_with_error(str(exc))
+    if not pdf.is_file() or pdf.suffix.lower() != ".pdf":
+        _exit_with_error(f"输入必须为存在的 PDF 文件：{pdf}")
+    mode = ocr if ocr is not None else cfg.ocr.mode
+    if mode not in _OCR_MODES:
+        _exit_with_error(f"--ocr 仅允许 auto|always|local，收到: {mode!r}")
+    cloud = build_cloud_extractors(cfg)
+    cache = ExtractCache(effective_cache_root(cfg))
+    try:
+        digest = _sha256_file(pdf)
+        outcome = extract_pdf(
+            pdf,
+            digest,
+            mode=mode,
+            cache=cache,
+            local=LocalTextExtractor(),
+            cloud_extractors=cloud,
+            cloud_order=cloud_order(cfg),
+            no_cache=no_cache,
+        )
+    except (ExtractionError, ValueError, OSError) as exc:
+        typer.echo(f"抽取失败：{exc}", err=True)
+        raise typer.Exit(code=1) from None
+    out_path = (
+        out
+        if out is not None
+        else Path("reports") / "extract" / f"{pdf.stem}.md"
+    )
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            outcome.result.markdown,
+            encoding="utf-8",
+            newline="\n",
+        )
+    except OSError as exc:
+        typer.echo(f"写出失败：{exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"backend: {outcome.backend}")
+    typer.echo(f"pages: {outcome.result.pages}")
+    typer.echo(f"cache_hit: {str(outcome.cache_hit).lower()}")
+    typer.echo(f"quality_ok: {str(outcome.result.quality_ok).lower()}")
+    typer.echo(f"输出: {out_path}")
+
+
+@config_app.command("test")
+def config_test(config: ConfigOption = None) -> None:
+    """发送一次最小 LLM 请求验证连通与鉴权。"""
+    try:
+        cfg = load_config(config)
+        client = build_llm_client(cfg)
+    except ConfigError as exc:
+        _exit_with_error(str(exc))
+    try:
+        response = client.chat(
+            [{"role": "user", "content": "ping"}],
+            response_format_json=False,
+        )
+    except LlmError as exc:
+        typer.echo(f"LLM 测试失败：{exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"LLM 连接正常：模型 {cfg.llm.model}")
+    typer.echo(
+        "usage: "
+        f"prompt_tokens={response.usage.prompt_tokens}, "
+        f"completion_tokens={response.usage.completion_tokens}"
+    )
 
 
 def _force_utf8_stdio() -> None:

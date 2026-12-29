@@ -1,0 +1,213 @@
+# paper-review 使用指南
+
+本文档说明 `paper-review` 命令行工具（学术论文伦理审查）的安装、配置、密钥管理、常用命令、事件流、退出码与报告格式。
+
+## 1. 环境安装（pixi）
+
+本项目用 [pixi](https://pixi.sh) 管理 Python 3.12 环境与依赖。
+
+```bash
+# 安装 pixi 后，在仓库根目录执行
+pixi install
+pixi run paper-review --help
+pixi run paper-review --version
+```
+
+所有 Python 命令统一经 `pixi run` 执行，例如：
+
+```bash
+pixi run pytest -q
+pixi run ruff check .
+```
+
+## 2. 配置与密钥
+
+### 2.1 配置文件
+
+配置文件为 TOML，不含任何密钥。默认路径由 `platformdirs` 计算（Windows 上位于 `%LOCALAPPDATA%\paper-ethical-reviewer\` 下的 `config.toml`），可用 `--config FILE` 指定其它路径。
+
+```toml
+[llm]
+base_url = "https://api.example.com/v1"
+model = "your-model"
+reasoning_effort = ""       # 空 = 请求中不传该字段
+context_window = 128000
+timeout_s = 600
+max_retries = 3
+
+[ocr]
+mode = "auto"               # auto | always | local
+cloud_provider = "mineru"   # mineru | paddleocr
+fallback_provider = "paddleocr"  # 空字符串表示禁用降级
+
+[paths]
+output_dir = "reports"
+cache_dir = ""              # 空 = 平台默认缓存目录
+```
+
+常用配置子命令：
+
+```bash
+pixi run paper-review config show
+pixi run paper-review config set llm.base_url https://api.example.com/v1
+pixi run paper-review config set llm.model your-model
+pixi run paper-review config set llm.reasoning_effort high
+pixi run paper-review config set ocr.mode auto
+pixi run paper-review config set paths.output_dir reports
+```
+
+### 2.2 密钥设置
+
+密钥只保存在 Windows 凭据管理器（服务名 `paper-ethical-reviewer`）或环境变量中，不写入配置文件与报告。
+
+| 密钥名 | 用途 | 环境变量兜底 |
+|---|---|---|
+| `llm.api_key` | LLM 服务 API Key | `OPENAI_API_KEY` |
+| `ocr.mineru.token` | MinerU 云端 OCR token | `MINERU_API_TOKEN` |
+| `ocr.paddleocr.api_key` | PaddleOCR 云 API Key | `PADDLEOCR_API_KEY` |
+
+写入系统凭据管理器（不回显）：
+
+```bash
+# 交互式输入
+pixi run paper-review config set-key llm.api_key
+# 从标准输入读取（适合脚本；注意不要把密钥写入历史文件或日志）
+echo "$MY_KEY" | pixi run paper-review config set-key llm.api_key --stdin
+pixi run paper-review config set-key ocr.mineru.token
+pixi run paper-review config set-key ocr.paddleocr.api_key
+```
+
+`config show` 只显示各密钥"已配置/未配置"，不显示密钥值。也可直接设置上述环境变量作为兜底（凭据管理器优先）。
+
+### 2.3 连通性测试
+
+```bash
+pixi run paper-review config test
+```
+
+发送一次最小 chat 请求验证 LLM 连通与鉴权。成功打印模型与 token usage 并退出 0；缺少 `base_url`/`model` 或 LLM 密钥退出 2；请求失败（网络、鉴权等）退出 1。
+
+## 3. 审查论文：`review`
+
+```text
+paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
+                    [--ocr auto|always|local] [--no-cache] [--batch]
+                    [--config F] [--events -|FILE]
+                    [--base-url URL] [--api-key KEY] [--model M]
+                    [--reasoning-effort E]
+```
+
+### 3.1 输入与分组
+
+- **单篇（多个文件）**：传入同一篇论文的正文与补充材料（SI）PDF；文件名含 `supplementary`、`supporting information`、`SI`、`补充`、`附录` 等视为 SI，其余为正文：
+
+  ```bash
+  pixi run paper-review review paper.pdf supplementary.pdf
+  ```
+
+- **平铺目录**：目录下直接放 PDF（正文 + 可选 SI），视为一篇论文：
+
+  ```bash
+  pixi run paper-review review ./my_paper_dir
+  ```
+
+- **二级文件夹批处理**：目录下每个子目录为一篇论文（子目录内放该篇正文与 SI）。默认即可识别；`--batch` 用于显式声明批处理模式（对平铺目录使用 `--batch` 会报错）：
+
+  ```bash
+  pixi run paper-review review ./papers_root --batch
+  ```
+
+### 3.2 审查标准与选项
+
+- `--prompt-file F`：用文件内容作为审查标准；`--prompt TEXT`：直接给出审查标准文本。两者互斥，同时给出退出 2。均不指定时使用内置默认审查标准。
+- `--out DIR`：报告根目录，缺省为配置中的 `paths.output_dir`（默认 `reports`）。
+- `--ocr auto|always|local`：本 PDF 文本抽取模式，覆盖配置中的 `ocr.mode`：
+  - `auto`：优先本地 pypdfium2 直提文本层；质量不达标或失败时转云端 OCR 主备链；
+  - `always`：直接走云端 OCR（MinerU 主 / PaddleOCR 备）；
+  - `local`：只用本地文本层，不走云端。
+- `--no-cache`：忽略抽取缓存强制重抽（重抽结果仍写回缓存）。
+- `--base-url` / `--model` / `--reasoning-effort` / `--api-key`：仅覆盖本次运行的内存配置，不落盘；`--api-key` 不会写入任何文件或日志。
+- `--config F`：使用指定配置文件。
+- `--events -|FILE`：事件流输出方式，见第 5 节。
+
+示例：
+
+```bash
+pixi run paper-review review paper.pdf --out reports --prompt-file criteria.md
+pixi run paper-review review ./papers_root --batch --events event_log.ndjson
+pixi run paper-review review paper.pdf --base-url https://api.example.com/v1 \
+    --model my-model --reasoning-effort low
+```
+
+### 3.3 抽取调试：`extract`
+
+对单个 PDF 单独运行文本抽取，查看 Markdown 结果（不调用 LLM）：
+
+```text
+paper-review extract <pdf> [--ocr auto|always|local] [--out FILE]
+                     [--no-cache] [--config F]
+```
+
+```bash
+pixi run paper-review extract paper.pdf --out scratch/paper.md
+pixi run paper-review extract paper.pdf --ocr local
+```
+
+- 输出 Markdown 到 `--out FILE`；缺省写入 `reports/extract/<pdf-stem>.md`。
+- 打印 `backend`、`pages`、`cache_hit`、`quality_ok` 与输出路径。
+- 成功退出 0；参数/配置错误退出 2；抽取失败退出 1。
+
+## 4. 报告文件
+
+每篇论文写入 `<out>/<paper-id>/`（`paper-id` 为来源名安全化后加 `_` 与正文 PDF sha256 前 8 位）：
+
+- `report.json`：结构化结果，顶层字段：
+  - `schema_version`：模式版本（当前 `"1.0"`）；
+  - `paper`：`id` 与 `documents`（每项 `file` 仅文件名、`role` 为 `main`/`si`、`sha256`）；
+  - `verdict`：`risk_level`（`high|medium|low|none`）与 `summary`；
+  - `issues`：按 `critical → major → minor` 排序的问题列表，每项含 `category`、`severity`、`title`、`description`、`evidence`（`document`/`location`/`quote`）、`rationale`、`suggestion`；
+  - `run`：`model`、`reasoning_effort`、`prompt_sha256`、`mode`（`single`/`map-reduce`）、`usage`（`prompt_tokens`/`completion_tokens`）、`duration_s`、`extraction`（各 PDF 的 `file`、`backend`、`cache_hit`、`pages`、`quality_ok`）。
+- `report.md`：由 `report.json` 渲染的可读报告（结论 → 按严重度排序的问题及证据/建议 → 运行信息）。无问题写"未发现问题。"。
+- `llm_raw.txt`：模型原始返回文本（可为空）。
+
+## 5. 事件流与退出码
+
+`--events -`：stdout 只输出 NDJSON（每行一个 JSON 进度事件，UTF-8），人类可读日志写到 stderr，供 GUI 或脚本消费。`--events FILE`：事件写入文件，人类日志写在 stdout。不带 `--events` 时只在 stdout 输出人类日志。
+
+事件类型与主要字段：
+
+| 事件 | 字段 |
+|---|---|
+| `run_started` | `count`、`papers` |
+| `paper_started` | `paper_id`、`files` |
+| `extract_started` | `file`、`role` |
+| `extract_finished` | `file`、`backend`、`cache_hit`、`pages`、`quality_ok` |
+| `llm_started` | `model` |
+| `llm_finished` | `mode`、`calls`、`prompt_tokens`、`completion_tokens` |
+| `report_written` | `paper_id`、`report_dir` |
+| `paper_finished` | `paper_id`、`status`（`"ok"`） |
+| `paper_failed` | `paper_id`、`error` |
+| `run_finished` | `ok`、`failed`、`cancelled` |
+
+批处理时单篇失败（损坏 PDF、抽取失败、LLM 报错等）不会中断其余论文；该篇记为失败并继续下一篇。
+
+取消：`--events -` 模式下，向 stdin 写入一行 JSON `{"cmd":"cancel"}` 即可请求取消，工具会尽快停止并输出 `run_finished`（`cancelled: true`）。
+
+退出码：
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 全部成功 |
+| `1` | 存在失败篇（`extract` 命令为抽取失败；`config test` 为请求失败） |
+| `2` | 参数/配置/凭据/输入发现/提示词错误 |
+| `130` | 用户取消 |
+
+## 6. 缓存位置与 `--no-cache`
+
+PDF 抽取结果按 `(pdf sha256, 后端名, 后端版本)` 缓存，位于缓存根目录下的 `extract/<sha256>/<backend>-<version>/`。缓存根目录取 `paths.cache_dir`；为空时使用 `platformdirs` 计算的平台用户缓存目录（Windows 上位于 `%LOCALAPPDATA%\paper-ethical-reviewer\` 下）。
+
+```bash
+pixi run paper-review config set paths.cache_dir D:/paper-review-cache
+```
+
+命中缓存时不会重复调用本地或云端抽取器，事件与 `report.json` 中 `cache_hit` 为 `true`。使用 `--no-cache` 可跳过缓存读取强制重抽，重抽结果仍会写回缓存。缓存可随时手动删除，不影响正确性。
