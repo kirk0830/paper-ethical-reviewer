@@ -80,7 +80,7 @@
 - **TASK-022**：受约束子进程沙箱（python -I -E + Job Object + 护栏 + sha256 缓存）包裹核心 + 集成测试。
 - **TASK-024**：候选序列提取框架 + SI/数据文件直读（xlsx/csv/txt，openpyxl）→ 零转录误差通道 + 提取 schema + 测试。
 - **TASK-025**：PDF 数值提取（文本层表格双通道对表 + 矢量层 spike/实现，pypdfium2 API 验证，备选 pdfminer.six/pypdf）。
-- **TASK-026**：披露检测 + 分级 + 报告扩展 + pipeline stage 集成 + config/CLI/env（默认关闭）。
+- **TASK-026**：披露检测 + 分级 + 报告扩展 + pipeline stage 集成 + config/CLI/env（默认关闭）。**须同步更新 TASK-023 的 PDF-only 提示**：集成 SI 直读后，区分「主审查仅支持 PDF（Word 等 SI 请先转 PDF）」与「可选数值取证可直读 xlsx/csv/txt 补充材料」，不再 blanket 声称仅支持 PDF（用户 2026-12-29 指出）。
 - **TASK-027**：视觉端点配置 + VLM 兜底转录通道（k=3 自一致 + 跨通道，封顶 B 级）。
 - **TASK-028**：桌面壳 UI（启用开关、视觉配置、证据展示）+ 证书扩展（可选）。
 
