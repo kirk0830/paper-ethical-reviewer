@@ -1,6 +1,6 @@
 # TASK-004: LLM 层（schema、提示词、客户端、单次 / 分段审查）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-001（包骨架、pydantic、httpx 已装）
 - 设计依据：`docs/design.md` §5、§6；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -173,3 +173,7 @@ class ReviewEngine:
 ## 交付报告格式（≤ 300 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（32 files）、`pytest -q` 247 passed；审阅 `schema.py` / `prompt.py` / `client.py` / `review.py`：固定 JSON 约束、证据规则、JSON 模式降级、退避重试、key 脱敏、修复重试、map-reduce 切块与确定性兜底均符合契约。接受的假设：`load_prompt` 返回去首尾空白文本；相邻小节预算允许时合并为同块；`raw_outputs` 记录全部原始返回。

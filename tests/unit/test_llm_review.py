@@ -1,0 +1,553 @@
+"""单次 / map-reduce 审查编排与解析单元测试。"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+
+from paper_ethical_reviewer.llm.client import LlmClient
+from paper_ethical_reviewer.llm.prompt import (
+    SYSTEM_PROMPT,
+    PaperDocument,
+)
+from paper_ethical_reviewer.llm.review import (
+    MERGE_SYSTEM_PROMPT,
+    ReviewEngine,
+    ReviewParseError,
+    deterministic_merge,
+    estimate_tokens,
+    parse_review_json,
+)
+
+_PROMPT = "审查标准"
+_CONTEXT_WINDOW = 1500
+_OUTPUT_RESERVE = 100
+_BASE_URL = "https://api.example.com/v1"
+_API_KEY = "sk-test-secret"
+
+
+def _issue(
+    title: str = "问题一",
+    *,
+    category: str = "data",
+    quote: str = "逐字原文片段",
+    severity: str = "major",
+) -> dict[str, Any]:
+    """构造一条合法的问题字典。
+
+    Args:
+        title: 问题标题。
+        category: 问题类别。
+        quote: 证据原文。
+        severity: 严重度。
+
+    Returns:
+        问题字典。
+    """
+    return {
+        "category": category,
+        "severity": severity,
+        "title": title,
+        "description": "问题描述",
+        "evidence": [
+            {
+                "document": "main.pdf",
+                "location": "p.1 Fig.1",
+                "quote": quote,
+            }
+        ],
+        "rationale": "理由",
+        "suggestion": "建议",
+    }
+
+
+def _result_json(
+    *,
+    risk: str = "low",
+    summary: str = "总体结论",
+    issues: list[dict[str, Any]] | None = None,
+) -> str:
+    """构造合法审查结果的 JSON 字符串。
+
+    Args:
+        risk: risk_level。
+        summary: verdict.summary。
+        issues: issues 列表。
+
+    Returns:
+        JSON 字符串。
+    """
+    payload = {
+        "verdict": {"risk_level": risk, "summary": summary},
+        "issues": [] if issues is None else issues,
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _response(
+    content: str,
+    *,
+    prompt_tokens: int = 10,
+    completion_tokens: int = 5,
+) -> httpx.Response:
+    """构造成功的 HTTP 响应。
+
+    Args:
+        content: 模型返回的 content。
+        prompt_tokens: 输入 token 数。
+        completion_tokens: 输出 token 数。
+
+    Returns:
+        httpx.Response 实例。
+    """
+    body = {
+        "model": "test-model",
+        "choices": [{"message": {"role": "assistant", "content": content}}],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+        },
+    }
+    return httpx.Response(200, json=body)
+
+
+def _make_engine(
+    handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    context_window: int = 128000,
+    output_reserve_tokens: int = 4000,
+) -> ReviewEngine:
+    """创建使用 MockTransport 的 ReviewEngine。
+
+    Args:
+        handler: MockTransport 处理函数。
+        context_window: 上下文窗口 token 数。
+        output_reserve_tokens: 输出预留 token 数。
+
+    Returns:
+        ReviewEngine 实例。
+    """
+    client = LlmClient(
+        _BASE_URL,
+        _API_KEY,
+        "test-model",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda seconds: None,
+    )
+    return ReviewEngine(
+        client,
+        context_window=context_window,
+        output_reserve_tokens=output_reserve_tokens,
+    )
+
+
+def _small_doc() -> PaperDocument:
+    """返回一份短文档。
+
+    Returns:
+        PaperDocument 实例。
+    """
+    return PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n# 标题\n短正文。",
+    )
+
+
+def _long_doc() -> PaperDocument:
+    """返回一份超过单次窗口、需要分成两块的文档。
+
+    Returns:
+        PaperDocument 实例。
+    """
+    markdown = "# 第一节\n" + "甲" * 600 + "\n# 第二节\n" + "乙" * 600 + "\n"
+    return PaperDocument(role="main", filename="main.pdf", markdown=markdown)
+
+
+def _body(request: httpx.Request) -> dict[str, Any]:
+    """解析请求体 JSON。
+
+    Args:
+        request: HTTP 请求。
+
+    Returns:
+        请求体字典。
+    """
+    return json.loads(request.content.decode("utf-8"))
+
+
+def _is_merge(body: dict[str, Any]) -> bool:
+    """判断请求是否为合并调用。
+
+    Args:
+        body: 请求体字典。
+
+    Returns:
+        系统消息为 MERGE_SYSTEM_PROMPT 时返回 True。
+    """
+    messages = body["messages"]
+    return messages[0]["content"] == MERGE_SYSTEM_PROMPT
+
+
+def _extract_doc(user_content: str) -> str:
+    """从 user 消息中提取文档正文。
+
+    Args:
+        user_content: user 消息内容。
+
+    Returns:
+        分隔符之间的文档文本。
+    """
+    marker = "<<<DOC role=main file=main.pdf>>>\n"
+    start = user_content.index(marker) + len(marker)
+    end = user_content.index("\n<<<END DOC>>>", start)
+    return user_content[start:end]
+
+
+def test_single_success_with_fenced_json() -> None:
+    """单次模式解析围栏 JSON 并记录元信息。"""
+    fenced = (
+        "```json\n"
+        + _result_json(
+            risk="medium",
+            summary="总体结论",
+            issues=[_issue("问题一")],
+        )
+        + "\n```"
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(fenced)
+
+    engine = _make_engine(handler)
+    result, meta = engine.review(_PROMPT, [_small_doc()])
+    assert result.verdict.risk_level == "medium"
+    assert result.verdict.summary == "总体结论"
+    assert len(result.issues) == 1
+    assert result.issues[0].title == "问题一"
+    assert meta.mode == "single"
+    assert meta.calls == 1
+    assert meta.repair_retries == 0
+    assert meta.usage.prompt_tokens == 10
+    assert meta.usage.completion_tokens == 5
+    assert meta.raw_outputs == (fenced,)
+    assert meta.warnings == ()
+    assert len(bodies) == 1
+    assert bodies[0]["messages"][0]["content"] == SYSTEM_PROMPT
+    assert "## 审查标准\n审查标准" in bodies[0]["messages"][1]["content"]
+
+
+def test_single_parse_failure_repairs_and_succeeds() -> None:
+    """单次解析失败后追加纠错消息重试成功。"""
+    valid = _result_json(risk="high", summary="修复后结论")
+    contents = ["这不是 JSON", valid]
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(contents.pop(0))
+
+    engine = _make_engine(handler)
+    result, meta = engine.review(_PROMPT, [_small_doc()])
+    assert result.verdict.risk_level == "high"
+    assert result.verdict.summary == "修复后结论"
+    assert meta.mode == "single"
+    assert meta.calls == 2
+    assert meta.repair_retries == 1
+    assert meta.usage.prompt_tokens == 20
+    assert meta.usage.completion_tokens == 10
+    assert meta.raw_outputs == ("这不是 JSON", valid)
+    assert len(bodies) == 2
+    repair_messages = bodies[1]["messages"]
+    assert len(repair_messages) == 4
+    assert repair_messages[2] == {
+        "role": "assistant",
+        "content": "这不是 JSON",
+    }
+    assert repair_messages[3]["role"] == "user"
+    repair_text = repair_messages[3]["content"]
+    assert "上面的输出无法解析为合法 JSON" in repair_text
+    assert "原因：" in repair_text
+    assert "请只输出符合要求的 JSON 对象。" in repair_text
+
+
+def test_single_repair_still_fails_raises() -> None:
+    """修复重试仍失败抛出 ReviewParseError。"""
+    contents = ["坏输出一", "坏输出二"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _response(contents.pop(0))
+
+    engine = _make_engine(handler)
+    with pytest.raises(ReviewParseError):
+        engine.review(_PROMPT, [_small_doc()])
+    assert contents == []
+
+
+def test_map_reduce_success() -> None:
+    """超长输入走 map-reduce：多块审查后合并成功并累计统计。"""
+    partials = [
+        _result_json(
+            risk="low",
+            summary="部分一",
+            issues=[_issue("问题一")],
+        ),
+        _result_json(
+            risk="low",
+            summary="部分二",
+            issues=[_issue("问题二")],
+        ),
+    ]
+    merge_content = _result_json(
+        risk="medium",
+        summary="合并结论",
+        issues=[_issue("问题一"), _issue("问题二")],
+    )
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(merge_content)
+        chunk_bodies.append(body)
+        return _response(partials[len(chunk_bodies) - 1])
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [_long_doc()])
+    assert result.verdict.risk_level == "medium"
+    assert result.verdict.summary == "合并结论"
+    assert len(result.issues) == 2
+    assert len(chunk_bodies) == 2
+    assert len(merge_bodies) == 1
+    merge_payload = json.loads(merge_bodies[0]["messages"][1]["content"])
+    assert isinstance(merge_payload, list)
+    assert len(merge_payload) == 2
+    assert merge_payload[0]["verdict"]["summary"] == "部分一"
+    assert merge_payload[1]["verdict"]["summary"] == "部分二"
+    assert meta.mode == "map-reduce"
+    assert meta.calls == 3
+    assert meta.repair_retries == 0
+    assert meta.usage.prompt_tokens == 30
+    assert meta.usage.completion_tokens == 15
+    assert len(meta.raw_outputs) == 3
+    assert meta.raw_outputs == (
+        partials[0],
+        partials[1],
+        merge_content,
+    )
+    assert meta.warnings == ()
+
+
+def test_map_reduce_merge_parse_failure_uses_fallback() -> None:
+    """合并解析失败时走确定性兜底：去重、取最高风险、摘要拼接。"""
+    duplicate_first = _issue(
+        "Duplicate Issue",
+        category="Data Integrity",
+        quote="Figure 3 repeats Figure 1 data.",
+        severity="minor",
+    )
+    duplicate_second = _issue(
+        "duplicate issue",
+        category=" data integrity ",
+        quote=" figure 3 repeats figure 1 data. ",
+        severity="critical",
+    )
+    other = _issue(
+        "Other Issue",
+        category="Citation",
+        quote="Different quote.",
+    )
+    partials = [
+        _result_json(
+            risk="low",
+            summary="摘要一",
+            issues=[duplicate_first],
+        ),
+        _result_json(
+            risk="high",
+            summary="摘要二",
+            issues=[duplicate_second, other],
+        ),
+    ]
+    chunk_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal chunk_count
+        body = _body(request)
+        if _is_merge(body):
+            return _response("合并结果不是 JSON")
+        chunk_count += 1
+        return _response(partials[chunk_count - 1])
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [_long_doc()])
+    assert [issue.title for issue in result.issues] == [
+        "Duplicate Issue",
+        "Other Issue",
+    ]
+    assert result.verdict.risk_level == "high"
+    assert result.verdict.summary == "摘要一；摘要二"
+    assert meta.mode == "map-reduce"
+    assert meta.calls == 3
+    assert meta.repair_retries == 0
+    assert len(meta.raw_outputs) == 3
+    assert meta.raw_outputs[-1] == "合并结果不是 JSON"
+    assert meta.warnings
+    assert "兜底" in meta.warnings[0]
+
+
+def test_deterministic_merge_empty_partials() -> None:
+    """无部分结果时兜底合并返回 none 与非空占位摘要。"""
+    merged = deterministic_merge([])
+    assert merged.verdict.risk_level == "none"
+    assert merged.verdict.summary
+    assert merged.issues == []
+
+
+def test_map_reduce_chunks_cover_all_page_anchors() -> None:
+    """切块后每个页码锚点至少出现在一个块中，且块不超预算。"""
+    markdown = "".join(
+        f"<!-- page: {n} -->\n# 第{n}页\n" + "丙" * 500 + "\n"
+        for n in range(1, 5)
+    )
+    doc = PaperDocument(role="main", filename="main.pdf", markdown=markdown)
+    chunk_texts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            return _response(_result_json())
+        user_content = body["messages"][1]["content"]
+        chunk_texts.append(_extract_doc(user_content))
+        return _response(_result_json(risk="none", summary="部分"))
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [doc])
+    assert result.verdict.risk_level == "low"
+    assert meta.mode == "map-reduce"
+    assert len(chunk_texts) >= 2
+    for n in range(1, 5):
+        anchor = f"<!-- page: {n} -->"
+        assert any(anchor in text for text in chunk_texts), anchor
+    budget = (
+        _CONTEXT_WINDOW
+        - _OUTPUT_RESERVE
+        - estimate_tokens(SYSTEM_PROMPT)
+        - estimate_tokens(_PROMPT)
+        - 256
+    )
+    for text in chunk_texts:
+        assert estimate_tokens(text) <= budget
+
+
+def test_map_reduce_chunk_repair_counts_retry() -> None:
+    """map-reduce 中分块解析失败触发一次修复重试并计入统计。"""
+    valid_partial = _result_json(risk="low", summary="部分")
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        calls.append(body)
+        if _is_merge(body):
+            return _response(_result_json(risk="low", summary="合并"))
+        # 第一块首次返回坏内容，其修复请求返回合法部分结果。
+        if len(calls) == 1:
+            return _response("坏输出")
+        return _response(valid_partial)
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    result, meta = engine.review(_PROMPT, [_long_doc()])
+    assert result.verdict.summary == "合并"
+    assert meta.mode == "map-reduce"
+    assert meta.repair_retries == 1
+    # 2 块各 1 次 + 1 次修复 + 1 次合并
+    assert meta.calls == 4
+    assert len(meta.raw_outputs) == 4
+    assert meta.raw_outputs[0] == "坏输出"
+
+
+def test_estimate_tokens_basic() -> None:
+    """estimate_tokens 按 ASCII 0.25、非 ASCII 1 向上取整。"""
+    cases = [
+        ("", 0),
+        ("abcd", 1),
+        ("abcde", 2),
+        ("a" * 400, 100),
+        ("a" * 401, 101),
+        ("中", 1),
+        ("中文", 2),
+        ("a中", 2),
+    ]
+    for text, expected in cases:
+        assert estimate_tokens(text) == expected
+
+
+def test_parse_review_json_extracts_embedded_object() -> None:
+    """解析器可从带前后缀文本中提取首个到最后一个花括号。"""
+    raw = "说明文字 " + _result_json(risk="none", summary="好") + " 尾巴"
+    result = parse_review_json(raw)
+    assert result.verdict.risk_level == "none"
+    assert result.verdict.summary == "好"
+
+
+def test_parse_review_json_plain_fence() -> None:
+    """无 json 标注的代码块围栏同样可剥离。"""
+    raw = "```\n" + _result_json(risk="low", summary="围栏") + "\n```"
+    result = parse_review_json(raw)
+    assert result.verdict.summary == "围栏"
+
+
+def test_parse_review_json_failures() -> None:
+    """空内容、非法 JSON 与 schema 不合法均抛 ReviewParseError。"""
+    for raw in ("", "   ", "不是 JSON", "[1, 2, 3]"):
+        with pytest.raises(ReviewParseError):
+            parse_review_json(raw)
+    invalid_schema = json.dumps(
+        {"verdict": {"risk_level": "bad", "summary": "x"}, "issues": []}
+    )
+    with pytest.raises(ReviewParseError):
+        parse_review_json(invalid_schema)
+
+
+def test_budget_too_small_raises_value_error() -> None:
+    """分块预算小于 512 token 时抛出 ValueError。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("不应发起 LLM 调用")
+
+    engine = _make_engine(
+        handler,
+        context_window=700,
+        output_reserve_tokens=100,
+    )
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="甲" * 2000,
+    )
+    with pytest.raises(ValueError):
+        engine.review(_PROMPT, [doc])
