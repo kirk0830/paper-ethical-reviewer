@@ -1,6 +1,6 @@
 # TASK-029-fix: 提示卡正文矮化（15rem→8rem），左列滚动保留
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-029（已验收）；与 TASK-030 并行（030 只改根文件/src-tauri 配置，不碰前端）
 - 设计依据：`docs/adr/0013-progress-band-compact-tips-scroll.md` §2 高度细化条款（用户 2026-12-29 二次反馈，权威）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -33,3 +33,7 @@ build ✓；.tips-body 固定 128px（或实测更矮值）+内部滚动；左�
 ## 交付报告（≤200 字）
 
 改动行、build 结果、空闲/运行态几何数字、假设与待决。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长复核：git diff 仅 style.css `.tips-body` height 15rem→8rem 一行 ✓；`npm run build` ✓（314ms）。**内置浏览器独立几何实测**（localhost:1420，innerH=1209）：空闲 tips-body clientH=scrollH=128、左列溢出 0、占位可见 ✓；模拟运行态（10 行指标）scrollH=236>clientH=128 出**内部**滚动条、左列溢出仍 0 ✓；恢复空闲后占位可见、溢出 0 ✓。子代理假设采信：其会话 node-repl 不可用，改 headless Edge CDP 实测（组长已用内置浏览器独立复测，结论一致）。提交：<hash 待回填>。
