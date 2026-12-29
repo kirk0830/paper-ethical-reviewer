@@ -59,3 +59,4 @@
 | [TASK-032](TASK-032-frontend-about-theme-buttons.md) | 前端：关于模态 + topbar 三按钮（主题文案/关于/设置，ADR-0014） | TASK-029-fix | Accepted |
 | [TASK-033](TASK-033-forensics-vlm-fallback.md) | 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级，ADR-0011） | TASK-028 | Pending |
 | [TASK-034](TASK-034-desktop-forensics-ui.md) | 桌面壳取证 UI（启用开关、视觉配置、证据展示，ADR-0011） | TASK-032、033 | Pending |
+| [TASK-035](TASK-035-desktop-install-e2e-verification.md) | 装机实测：重建 NSIS（含 032）→ 静默安装 → 真实窗口全链路验证（用户授权装机） | TASK-030、031、032 | In Progress |
