@@ -26,7 +26,7 @@
 |---|---|---|---|
 | [TASK-001](TASK-001-scaffold-config-credentials-events.md) | 项目骨架、pixi 环境、配置、凭据、事件与 config 子命令 | 无 | Accepted |
 | [TASK-002](TASK-002-discover.md) | 输入发现与分组（discover.py） | TASK-001 | Accepted |
-| [TASK-003](TASK-003-extract-local-cache.md) | 本地文本层抽取（pypdfium2）、质量检测与 sha256 缓存 | TASK-001 | In Progress |
-| [TASK-004](TASK-004-llm-review.md) | LLM 层：schema、提示词、客户端、单次/分段审查 | TASK-001 | Pending |
+| [TASK-003](TASK-003-extract-local-cache.md) | 本地文本层抽取（pypdfium2）、质量检测与 sha256 缓存 | TASK-001 | Accepted |
+| [TASK-004](TASK-004-llm-review.md) | LLM 层：schema、提示词、客户端、单次/分段审查 | TASK-001 | In Progress |
 | [TASK-005](TASK-005-cloud-ocr.md) | 云端 OCR 适配器（MinerU 主 / PaddleOCR 备）与抽取编排 | TASK-001、003 | Pending |
 | [TASK-006](TASK-006-report-pipeline-cli.md) | 报告渲染、pipeline、review/extract/config test 子命令与集成测试 | TASK-002~005 | Pending |

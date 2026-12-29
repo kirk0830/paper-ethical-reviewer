@@ -1,6 +1,6 @@
 # TASK-003: 本地文本层抽取（pypdfium2）、质量检测与 sha256 缓存
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-001（包骨架与 pixi 环境）
 - 设计依据：`docs/design.md` §4.1、§4.4、§9；ADR-0003；`RULES.md` §5、§7
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -100,3 +100,7 @@ class ExtractCache:
 ## 交付报告格式（≤ 300 字）
 
 完成事项、新增/修改文件、命令结果摘要（ruff / pytest 数量）、假设与待决、未完成项。
+
+## 验收记录
+
+- [2026-12-29] 验收：通过。`ruff check` ✓、`ruff format --check` ✓（22 files）、`pytest -q` 174 passed；审阅 `base.py` / `local.py` / `cache.py`：双栏判定与重排规则、质量阈值、页码锚点、缓存键与原子写入均符合契约。接受的假设：质量比例以非空白字符数为分母；`created_at` 为 `Z` 结尾 UTC ISO 8601。
