@@ -439,3 +439,136 @@ def test_si_stem_patterns(stem: str) -> None:
 def test_non_si_stem_patterns(stem: str) -> None:
     """普通文件名不误判为 SI。"""
     assert not _is_si_stem(stem)
+
+
+def _write_bytes(path: Path, content: bytes) -> Path:
+    """在指定路径写入字节内容，父目录不存在时自动创建。
+
+    Args:
+        path: 目标文件路径。
+        content: 文件字节内容。
+
+    Returns:
+        写入后的文件路径。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def test_flat_directory_collects_data_documents(tmp_path: Path) -> None:
+    """平铺目录收集 xlsx/csv/txt 为 data_documents，主 documents 仅 PDF。"""
+    folder = tmp_path / "flat"
+    pdf = _write_pdf(folder / "paper.pdf", "%PDF main")
+    xlsx_data = b"fake-xlsx-bytes"
+    xlsx = _write_bytes(folder / "seed42.xlsx", xlsx_data)
+    csv_data = b"value\n0.1\n"
+    csv = _write_bytes(folder / "seed42.CSV", csv_data)
+    txt_data = b"0.1 0.2\n"
+    txt = _write_bytes(folder / "notes.TXT", txt_data)
+    paper = discover_papers([folder])[0]
+    assert [d.path for d in paper.documents] == [pdf.resolve()]
+    assert [d.role for d in paper.documents] == ["main"]
+    assert [d.path for d in paper.data_documents] == [
+        txt.resolve(),
+        csv.resolve(),
+        xlsx.resolve(),
+    ]
+    assert [d.role for d in paper.data_documents] == ["si", "si", "si"]
+    assert [d.sha256 for d in paper.data_documents] == [
+        _sha("0.1 0.2\n"),
+        _sha("value\n0.1\n"),
+        hashlib.sha256(xlsx_data).hexdigest(),
+    ]
+
+
+def test_flat_directory_without_data_documents_empty(tmp_path: Path) -> None:
+    """无数据文件的平铺目录 data_documents 为空元组（向后兼容）。"""
+    folder = tmp_path / "flat"
+    _write_pdf(folder / "paper.pdf", "%PDF main")
+    paper = discover_papers([folder])[0]
+    assert paper.data_documents == ()
+
+
+def test_flat_directory_data_documents_dedup_by_sha(tmp_path: Path) -> None:
+    """同类数据内容 sha256 重复时仅保留排序在先的一份。"""
+    folder = tmp_path / "flat"
+    _write_pdf(folder / "paper.pdf", "%PDF main")
+    _write_bytes(folder / "a.csv", b"same-data")
+    _write_bytes(folder / "b.csv", b"same-data")
+    paper = discover_papers([folder])[0]
+    assert [d.path.name for d in paper.data_documents] == ["a.csv"]
+
+
+def test_flat_directory_data_file_does_not_become_pdf_document(
+    tmp_path: Path,
+) -> None:
+    """数据文件不进入 documents，也不影响正文判定与 paper_id。"""
+    folder = tmp_path / "flat"
+    content = "%PDF main"
+    pdf = _write_pdf(folder / "paper.pdf", content)
+    _write_bytes(folder / "supplement_1.csv", b"data")
+    paper = discover_papers([folder])[0]
+    assert paper.paper_id == f"flat_{_sha(content)[:8]}"
+    assert [(d.path, d.role) for d in paper.documents] == [
+        (pdf.resolve(), "main"),
+    ]
+
+
+def test_directory_without_pdf_but_with_data_raises(tmp_path: Path) -> None:
+    """仅含数据文件而无 PDF 的目录仍抛出 DiscoverError。"""
+    folder = tmp_path / "onlydata"
+    folder.mkdir()
+    _write_bytes(folder / "data.xlsx", b"xlsx")
+    _write_bytes(folder / "data.csv", b"csv")
+    with pytest.raises(DiscoverError):
+        discover_papers([folder])
+
+
+def test_batch_directory_collects_data_documents_per_subdir(
+    tmp_path: Path,
+) -> None:
+    """批处理模式按子目录分别收集数据文件，忽略根目录数据文件。"""
+    root = tmp_path / "batch"
+    _write_pdf(root / "alpha" / "paper.pdf", "%PDF alpha")
+    alpha_csv = _write_bytes(root / "alpha" / "values.csv", b"v\n1\n")
+    _write_pdf(root / "Beta" / "paper.pdf", "%PDF beta")
+    beta_xlsx = _write_bytes(root / "Beta" / "table.xlsx", b"xlsx")
+    beta_txt = _write_bytes(root / "Beta" / "info.txt", b"text")
+    _write_bytes(root / "root_data.csv", b"root")
+    auto = discover_papers([root])
+    forced = discover_papers([root], batch=True)
+    assert auto == forced
+    by_name = {paper.source_name: paper for paper in auto}
+    assert [d.path for d in by_name["alpha"].data_documents] == [
+        alpha_csv.resolve(),
+    ]
+    assert [d.path for d in by_name["Beta"].data_documents] == [
+        beta_txt.resolve(),
+        beta_xlsx.resolve(),
+    ]
+    assert [d.path.name for d in by_name["alpha"].documents] == [
+        "paper.pdf",
+    ]
+    assert all(d.role == "si" for paper in auto for d in paper.data_documents)
+
+
+def test_batch_directory_without_data_documents_empty(
+    tmp_path: Path,
+) -> None:
+    """批处理模式无数据文件时 data_documents 为空元组。"""
+    root = tmp_path / "batch"
+    _write_pdf(root / "one" / "paper.pdf", "%PDF one")
+    paper = discover_papers([root])[0]
+    assert paper.data_documents == ()
+
+
+def test_explicit_pdf_does_not_scan_sibling_data_files(
+    tmp_path: Path,
+) -> None:
+    """显式传入单个 PDF 时不扫描同目录数据文件（保持原语义）。"""
+    pdf = _write_pdf(tmp_path / "paper.pdf", "%PDF main")
+    _write_bytes(tmp_path / "values.csv", b"v\n1\n")
+    paper = discover_papers([pdf])[0]
+    assert paper.data_documents == ()
+    assert [d.path for d in paper.documents] == [pdf.resolve()]

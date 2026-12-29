@@ -16,6 +16,9 @@ from typer.testing import CliRunner
 
 from paper_ethical_reviewer import cli, pipeline
 from paper_ethical_reviewer.env_overrides import (
+    ENV_FORENSICS_ENABLED,
+    ENV_FORENSICS_VISION_BASE_URL,
+    ENV_FORENSICS_VISION_MODEL,
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
     ENV_LLM_MODEL,
@@ -37,6 +40,8 @@ _REVIEW_OPTIONS = (
     "--prompt-file",
     "--prompt",
     "--ocr",
+    "--forensics",
+    "--no-forensics",
     "--no-cache",
     "--batch",
     "--config",
@@ -91,6 +96,9 @@ def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
         ENV_LLM_API_KEY,
         ENV_LLM_MODEL,
         ENV_LLM_REASONING_EFFORT,
+        ENV_FORENSICS_ENABLED,
+        ENV_FORENSICS_VISION_BASE_URL,
+        ENV_FORENSICS_VISION_MODEL,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -801,3 +809,109 @@ def test_extract_local_success_cache_and_errors(
     )
     assert result.exit_code == 1
     assert "抽取失败" in result.stderr
+
+
+def _capture_review_cfg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_args: list[str],
+    *,
+    cfg_enabled: bool,
+) -> tuple[Any, Any]:
+    """调用 review 并返回 (build_llm_client 看到的 cfg, run_review 的 cfg)。"""
+    cfg_path = _write_cfg(tmp_path)
+    cfg_path.write_text(
+        cfg_path.read_text(encoding="utf-8")
+        + "\n[forensics]\n"
+        + f"enabled = {str(cfg_enabled).lower()}\n",
+        encoding="utf-8",
+    )
+    pdf = _dummy_pdf(tmp_path)
+    captured: dict[str, Any] = {}
+
+    def fake_build_llm_client(
+        cfg: Any, *, api_key_override: str | None = None
+    ) -> str:
+        captured["client_cfg"] = cfg
+        return "FAKE-CLIENT"
+
+    def fake_run_review(paths: Any, **kwargs: Any) -> RunSummary:
+        captured["run_cfg"] = kwargs["cfg"]
+        return RunSummary(
+            (
+                PaperOutcome(
+                    paper_id="pid_fx",
+                    status="ok",
+                    report_dir=tmp_path / "out" / "pid_fx",
+                    error=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(cli, "build_llm_client", fake_build_llm_client)
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(pdf),
+            "--config",
+            str(cfg_path),
+            "--prompt",
+            "标准",
+            *extra_args,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    return captured["client_cfg"], captured["run_cfg"]
+
+
+def test_review_forensics_flag_defaults_to_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未给 --forensics/--no-forensics 时沿用配置值。"""
+    client_cfg, run_cfg = _capture_review_cfg(
+        tmp_path, monkeypatch, [], cfg_enabled=True
+    )
+    assert client_cfg.forensics.enabled is True
+    assert run_cfg.forensics.enabled is True
+
+
+def test_review_forensics_flags_override_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--forensics/--no-forensics 显式覆盖配置值并进入运行配置。"""
+    _, disabled = _capture_review_cfg(
+        tmp_path, monkeypatch, ["--no-forensics"], cfg_enabled=True
+    )
+    assert disabled.forensics.enabled is False
+
+    other = tmp_path / "other"
+    other.mkdir()
+    _, enabled = _capture_review_cfg(
+        other, monkeypatch, ["--forensics"], cfg_enabled=False
+    )
+    assert enabled.forensics.enabled is True
+
+
+def test_review_forensics_env_overrides_and_cli_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PAPER_REVIEW_FORENSICS_* 覆盖配置，CLI 开关优先于环境变量。"""
+    monkeypatch.setenv(ENV_FORENSICS_ENABLED, "true")
+    monkeypatch.setenv(ENV_FORENSICS_VISION_BASE_URL, "https://v.example/v1")
+    monkeypatch.setenv(ENV_FORENSICS_VISION_MODEL, "vlm-env")
+    client_cfg, run_cfg = _capture_review_cfg(
+        tmp_path, monkeypatch, [], cfg_enabled=False
+    )
+    for cfg in (client_cfg, run_cfg):
+        assert cfg.forensics.enabled is True
+        assert cfg.forensics.vision.base_url == "https://v.example/v1"
+        assert cfg.forensics.vision.model == "vlm-env"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    _, disabled = _capture_review_cfg(
+        other, monkeypatch, ["--no-forensics"], cfg_enabled=False
+    )
+    assert disabled.forensics.enabled is False

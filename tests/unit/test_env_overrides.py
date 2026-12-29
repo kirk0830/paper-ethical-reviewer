@@ -6,6 +6,9 @@ import pytest
 
 from paper_ethical_reviewer.config import AppConfig
 from paper_ethical_reviewer.env_overrides import (
+    ENV_FORENSICS_ENABLED,
+    ENV_FORENSICS_VISION_BASE_URL,
+    ENV_FORENSICS_VISION_MODEL,
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
     ENV_LLM_CONTEXT_WINDOW,
@@ -330,3 +333,116 @@ def test_ocr_credential_and_setting_helpers(
     assert ocr_paddleocr_api_key_from_env() == "os-key"
     assert ocr_paddleocr_url_from_env() == "https://os.example/jobs"
     assert ocr_paddleocr_model_from_env() == "os-model"
+
+
+def _forensics_cfg() -> AppConfig:
+    """构造带初始取证取值的配置。"""
+    return AppConfig(
+        forensics={
+            "enabled": False,
+            "vision": {
+                "base_url": "https://cfg-vision.example/v1",
+                "model": "cfg-vlm",
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", True),
+        ("TRUE", True),
+        (" True ", True),
+        ("1", True),
+        ("false", False),
+        ("FALSE", False),
+        ("0", False),
+        (" 0 ", False),
+    ],
+)
+def test_apply_env_overrides_forensics_enabled(
+    raw: str, expected: bool
+) -> None:
+    """PAPER_REVIEW_FORENSICS_ENABLED 解析布尔值并覆盖。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(cfg, {ENV_FORENSICS_ENABLED: raw})
+    assert updated.forensics.enabled is expected
+    assert cfg.forensics.enabled is False
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t\n"])
+def test_apply_env_overrides_forensics_enabled_blank_keeps(raw: str) -> None:
+    """空或纯空白环境变量保留原 enabled。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(cfg, {ENV_FORENSICS_ENABLED: raw})
+    assert updated.forensics.enabled is cfg.forensics.enabled
+
+
+@pytest.mark.parametrize("raw", ["yes", "no", "on", "2", "bogus"])
+def test_apply_env_overrides_forensics_enabled_invalid_keeps(
+    raw: str,
+) -> None:
+    """非法布尔取值忽略并保留原值（不抛错）。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(cfg, {ENV_FORENSICS_ENABLED: raw})
+    assert updated.forensics.enabled is False
+
+
+def test_apply_env_overrides_forensics_missing_keeps() -> None:
+    """缺失环境变量时保留取证配置原值。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(cfg, {})
+    assert updated.forensics.model_dump() == cfg.forensics.model_dump()
+
+
+def test_apply_env_overrides_forensics_vision_fields() -> None:
+    """视觉端点的 base_url/model 被覆盖并去除空白。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_FORENSICS_VISION_BASE_URL: "  https://v.example/v1  ",
+            ENV_FORENSICS_VISION_MODEL: " vlm-env\n",
+        },
+    )
+    assert updated.forensics.vision.base_url == "https://v.example/v1"
+    assert updated.forensics.vision.model == "vlm-env"
+    assert cfg.forensics.vision.base_url == "https://cfg-vision.example/v1"
+    assert cfg.forensics.vision.model == "cfg-vlm"
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t\n"])
+def test_apply_env_overrides_forensics_vision_blank_keeps(raw: str) -> None:
+    """视觉端点环境变量为空或纯空白时保留原值。"""
+    cfg = _forensics_cfg()
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_FORENSICS_VISION_BASE_URL: raw,
+            ENV_FORENSICS_VISION_MODEL: raw,
+        },
+    )
+    assert updated.forensics.vision.base_url == cfg.forensics.vision.base_url
+    assert updated.forensics.vision.model == cfg.forensics.vision.model
+
+
+def test_apply_env_overrides_forensics_with_llm_fields() -> None:
+    """取证与 LLM 覆盖可同时生效，且不修改入参。"""
+    cfg = _base_cfg()
+    cfg.forensics.enabled = False
+    updated = apply_env_overrides(
+        cfg,
+        {
+            ENV_LLM_MODEL: "env-model",
+            ENV_FORENSICS_ENABLED: "true",
+            ENV_FORENSICS_VISION_BASE_URL: "https://v.example/v1",
+            ENV_FORENSICS_VISION_MODEL: "vlm",
+        },
+    )
+    assert updated.llm.model == "env-model"
+    assert updated.forensics.enabled is True
+    assert updated.forensics.vision.base_url == "https://v.example/v1"
+    assert updated.forensics.vision.model == "vlm"
+    assert cfg.forensics.enabled is False
+    assert cfg.forensics.vision.model == ""

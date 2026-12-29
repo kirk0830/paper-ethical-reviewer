@@ -10,6 +10,8 @@ from paper_ethical_reviewer.config import (
     DEFAULT_CONTEXT_WINDOW,
     AppConfig,
     ConfigError,
+    ForensicsConfig,
+    VisionConfig,
     default_cache_root,
     default_config_path,
     effective_cache_root,
@@ -33,6 +35,11 @@ def test_default_values() -> None:
     assert cfg.ocr.fallback_provider == "paddleocr"
     assert cfg.paths.output_dir == "reports"
     assert cfg.paths.cache_dir == ""
+    assert cfg.forensics.enabled is False
+    assert cfg.forensics.seed_budget == 100000
+    assert cfg.forensics.time_budget_s == 600
+    assert cfg.forensics.vision.base_url == ""
+    assert cfg.forensics.vision.model == ""
 
 
 def test_default_paths() -> None:
@@ -217,3 +224,101 @@ def test_config_file_contains_no_secret_fields(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert "api_key" not in text
     assert "token" not in text
+
+
+def test_forensics_config_defaults() -> None:
+    """ForensicsConfig 默认关闭且预算符合契约。"""
+    cfg = ForensicsConfig()
+    assert cfg.enabled is False
+    assert cfg.seed_budget == 100000
+    assert cfg.time_budget_s == 600
+    assert isinstance(cfg.vision, VisionConfig)
+    assert cfg.vision.base_url == ""
+    assert cfg.vision.model == ""
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("seed_budget", 0),
+        ("seed_budget", -10),
+        ("time_budget_s", 0),
+        ("time_budget_s", -1),
+    ],
+)
+def test_forensics_config_rejects_non_positive(field: str, value: int) -> None:
+    """预算字段非正整数时校验失败。"""
+    with pytest.raises(ValueError):
+        ForensicsConfig(**{field: value})
+
+
+def test_load_invalid_forensics_budget_raises(tmp_path: Path) -> None:
+    """配置文件中的非正取证预算抛出 ConfigError。"""
+    path = tmp_path / "bad.toml"
+    path.write_text("[forensics]\nseed_budget = 0\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+
+
+def test_set_value_forensics_enabled_bool() -> None:
+    """forensics.enabled 接受 true/false/1/0（大小写不敏感）。"""
+    cfg = AppConfig()
+    for raw in ("true", "TRUE", "True", "1", " 1 "):
+        updated = set_value(cfg, "forensics.enabled", raw)
+        assert updated.forensics.enabled is True
+        assert cfg.forensics.enabled is False
+    for raw in ("false", "FALSE", "0", " false "):
+        updated = set_value(cfg, "forensics.enabled", raw)
+        assert updated.forensics.enabled is False
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "   ", "yes", "no", "on", "off", "2", "abc"],
+)
+def test_set_value_forensics_enabled_invalid_raises(bad: str) -> None:
+    """forensics.enabled 非法布尔取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), "forensics.enabled", bad)
+
+
+def test_set_value_forensics_int_and_str_keys() -> None:
+    """取证预算正整数键与视觉端点字符串键均可写入。"""
+    cfg = AppConfig()
+    cfg = set_value(cfg, "forensics.seed_budget", "5000")
+    cfg = set_value(cfg, "forensics.time_budget_s", " 120 ")
+    cfg = set_value(cfg, "forensics.vision.base_url", "https://v.example/v1")
+    cfg = set_value(cfg, "forensics.vision.model", "vlm-x")
+    assert cfg.forensics.seed_budget == 5000
+    assert cfg.forensics.time_budget_s == 120
+    assert cfg.forensics.vision.base_url == "https://v.example/v1"
+    assert cfg.forensics.vision.model == "vlm-x"
+    cfg = set_value(cfg, "forensics.vision.base_url", "")
+    assert cfg.forensics.vision.base_url == ""
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["forensics.seed_budget", "forensics.time_budget_s"],
+)
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "", "1.5"])
+def test_set_value_forensics_invalid_int_raises(key: str, bad: str) -> None:
+    """取证预算键非正整数取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), key, bad)
+
+
+def test_forensics_save_load_round_trip(tmp_path: Path) -> None:
+    """取证配置保存后可无损读回。"""
+    path = tmp_path / "config.toml"
+    cfg = AppConfig()
+    cfg = set_value(cfg, "forensics.enabled", "true")
+    cfg = set_value(cfg, "forensics.seed_budget", "2048")
+    cfg = set_value(cfg, "forensics.time_budget_s", "30")
+    cfg = set_value(cfg, "forensics.vision.base_url", "https://v.example")
+    cfg = set_value(cfg, "forensics.vision.model", "vlm")
+    save_config(cfg, path)
+    loaded = load_config(path)
+    assert loaded == cfg
+    assert loaded.forensics.enabled is True
+    assert loaded.forensics.vision.model == "vlm"

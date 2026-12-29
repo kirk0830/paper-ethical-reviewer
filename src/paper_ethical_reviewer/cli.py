@@ -260,6 +260,13 @@ def review(
         str | None,
         typer.Option("--ocr", help="抽取模式：auto|always|local。"),
     ] = None,
+    forensics: Annotated[
+        bool | None,
+        typer.Option(
+            "--forensics/--no-forensics",
+            help="覆盖 forensics.enabled（仅本次运行，默认用配置值）。",
+        ),
+    ] = None,
     no_cache: Annotated[
         bool,
         typer.Option("--no-cache", help="忽略抽取缓存强制重抽。"),
@@ -311,6 +318,8 @@ def review(
         if ocr not in _OCR_MODES:
             _exit_with_error(f"--ocr 仅允许 auto|always|local，收到: {ocr!r}")
         cfg.ocr.mode = ocr
+    if forensics is not None:
+        cfg.forensics.enabled = forensics
     try:
         prompt_text = load_prompt(
             prompt_text=prompt,

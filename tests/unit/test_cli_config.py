@@ -249,3 +249,63 @@ def test_config_set_key_credential_error_exit_code_2(
     )
     assert result.exit_code == 2
     assert SECRET_VALUE not in result.output
+
+
+def test_config_set_forensics_keys(tmp_path: Path) -> None:
+    """Config set 支持 forensics 布尔/整数/视觉字符串键。"""
+    path = tmp_path / "cfg.toml"
+    cases = [
+        ("forensics.enabled", "true"),
+        ("forensics.seed_budget", "2048"),
+        ("forensics.time_budget_s", "30"),
+        ("forensics.vision.base_url", "https://v.example/v1"),
+        ("forensics.vision.model", "vlm-test"),
+    ]
+    for key, value in cases:
+        result = runner.invoke(
+            cli.app,
+            ["config", "set", key, value, "--config", str(path)],
+        )
+        assert result.exit_code == 0, (key, result.output)
+    cfg = load_config(path)
+    assert cfg.forensics.enabled is True
+    assert cfg.forensics.seed_budget == 2048
+    assert cfg.forensics.time_budget_s == 30
+    assert cfg.forensics.vision.base_url == "https://v.example/v1"
+    assert cfg.forensics.vision.model == "vlm-test"
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "config",
+            "set",
+            "forensics.enabled",
+            "false",
+            "--config",
+            str(path),
+        ],
+    )
+    assert result.exit_code == 0
+    assert load_config(path).forensics.enabled is False
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("forensics.enabled", "yes"),
+        ("forensics.enabled", ""),
+        ("forensics.seed_budget", "0"),
+        ("forensics.time_budget_s", "abc"),
+    ],
+)
+def test_config_set_forensics_invalid_exit_code_2(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    """非法 forensics 键取值退出码为 2 且不写文件。"""
+    path = tmp_path / "cfg.toml"
+    result = runner.invoke(
+        cli.app,
+        ["config", "set", key, value, "--config", str(path)],
+    )
+    assert result.exit_code == 2
+    assert not path.exists()

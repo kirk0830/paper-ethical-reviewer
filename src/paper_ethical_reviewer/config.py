@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 APP_NAME = "paper-ethical-reviewer"
 DEFAULT_CONTEXT_WINDOW = 128000
+DEFAULT_SEED_BUDGET = 100000
+DEFAULT_TIME_BUDGET_S = 600
 
 _STR_KEYS = frozenset(
     {
@@ -32,8 +34,18 @@ _INT_KEYS = frozenset(
         "llm.context_window",
         "llm.timeout_s",
         "llm.max_retries",
+        "forensics.seed_budget",
+        "forensics.time_budget_s",
     }
 )
+_FORENSICS_STR_KEYS = frozenset(
+    {
+        "forensics.vision.base_url",
+        "forensics.vision.model",
+    }
+)
+_BOOL_TRUE_VALUES = frozenset({"true", "1"})
+_BOOL_FALSE_VALUES = frozenset({"false", "0"})
 _OCR_MODE_VALUES = frozenset({"auto", "always", "local"})
 _CLOUD_PROVIDER_VALUES = frozenset({"mineru", "paddleocr"})
 _FALLBACK_PROVIDER_VALUES = frozenset({"", "mineru", "paddleocr"})
@@ -76,6 +88,22 @@ class PathsConfig(_Section):
     cache_dir: str = ""
 
 
+class VisionConfig(_Section):
+    """取证视觉端点配置（密钥走凭据管理器，不写入配置）。"""
+
+    base_url: str = ""
+    model: str = ""
+
+
+class ForensicsConfig(_Section):
+    """seed 重放取证 stage 配置（默认关闭）。"""
+
+    enabled: bool = False
+    seed_budget: int = Field(default=DEFAULT_SEED_BUDGET, gt=0)
+    time_budget_s: int = Field(default=DEFAULT_TIME_BUDGET_S, gt=0)
+    vision: VisionConfig = Field(default_factory=VisionConfig)
+
+
 class AppConfig(BaseModel):
     """应用顶层配置。"""
 
@@ -84,6 +112,7 @@ class AppConfig(BaseModel):
     llm: LlmConfig = Field(default_factory=LlmConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
+    forensics: ForensicsConfig = Field(default_factory=ForensicsConfig)
 
 
 def default_config_path() -> Path:
@@ -191,6 +220,29 @@ def _parse_positive_int(key: str, value: str) -> int:
     return number
 
 
+def _parse_bool(key: str, value: str) -> bool:
+    """将字符串解析为布尔值（true/false/1/0 大小写不敏感）。
+
+    Args:
+        key: 配置键名，用于错误信息。
+        value: 字符串形式的取值。
+
+    Returns:
+        解析得到的布尔值。
+
+    Raises:
+        ConfigError: 取值不是 true/false/1/0。
+    """
+    normalized = value.strip().lower()
+    if normalized in _BOOL_TRUE_VALUES:
+        return True
+    if normalized in _BOOL_FALSE_VALUES:
+        return False
+    raise ConfigError(
+        f"{key} 仅允许 true|false|1|0，收到: {value!r}",
+    )
+
+
 def set_value(cfg: AppConfig, dotted_key: str, value: str) -> AppConfig:
     """设置单个配置项并返回新配置。
 
@@ -212,6 +264,11 @@ def set_value(cfg: AppConfig, dotted_key: str, value: str) -> AppConfig:
     elif dotted_key in _INT_KEYS:
         section, field = dotted_key.split(".")
         data[section][field] = _parse_positive_int(dotted_key, value)
+    elif dotted_key in _FORENSICS_STR_KEYS:
+        _, section, field = dotted_key.split(".")
+        data["forensics"][section][field] = value
+    elif dotted_key == "forensics.enabled":
+        data["forensics"]["enabled"] = _parse_bool(dotted_key, value)
     elif dotted_key == "ocr.mode":
         if value not in _OCR_MODE_VALUES:
             raise ConfigError(

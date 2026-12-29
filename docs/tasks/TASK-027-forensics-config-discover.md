@@ -1,6 +1,6 @@
 # TASK-027: 取证配置与发现接入（ForensicsConfig + CLI/env + discover SI 数据文件）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-024/025（提取库已就绪）；ADR-0011 §7
 - 设计依据：`docs/adr/0011-seed-replay-forensics.md` §7（配置/CLI/env）§4（SI 直读）；config.py/env_overrides.py/discover.py 现有模式
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -67,4 +67,4 @@ ruff/fmt ✓；pytest 全绿（配置/env/CLI/discover 新用例 + 现有回归�
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长复跑：`ruff check .` ✓、`ruff format --check .` ✓（73 文件）、`pytest -q` **622 passed**（新增 66，基线 556，现有回归不回归）✓。代码审阅：config.py 增 VisionConfig(base_url/model)+ForensicsConfig(enabled=False/seed_budget=100000/time_budget_s=600/vision) 入 AppConfig，set_value 增 forensics.enabled(bool)/seed_budget/time_budget_s(正整数)/vision.base_url/model(str)；env_overrides.py 增 PAPER_REVIEW_FORENSICS_ENABLED/VISION_BASE_URL/VISION_MODEL（空/非法保留原值）；cli.py review --forensics/--no-forensics（默认 None 用配置）+ config set forensics 键；discover.py PaperSpec.data_documents 独立字段（xlsx/csv/txt role=si，平铺+批处理两模式按目录收集 sha256 去重），主 documents 仅 PDF。**组长独立探针**：含 PDF+xlsx+csv 目录 discover→documents=['paper.pdf'](main)、data_documents=['data.xlsx','values.csv'](si,si) 分离干净；ForensicsConfig 默认 False/100000/600；set_value forensics.enabled=true→True；非法 'maybe'→ConfigError。**采信的假设**：显式传入 PDF 文件时不扫描同目录数据文件（仅目录模式收集，保持原语义）；--forensics 仅写 cfg.forensics.enabled，实际消费留 028。**未做项**：pipeline 编排 028（含披露/分级/复现包/改 PDF 提示）、VLM 029、桌面 UI 030。提交：本次 feat commit。

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from typing import Any
 
 from paper_ethical_reviewer.config import AppConfig
 
@@ -21,6 +22,10 @@ ENV_OCR_PADDLEOCR_API_KEY = "PAPER_REVIEW_OCR_PADDLEOCR_API_KEY"
 ENV_OCR_PADDLEOCR_URL = "PAPER_REVIEW_OCR_PADDLEOCR_URL"
 ENV_OCR_PADDLEOCR_MODEL = "PAPER_REVIEW_OCR_PADDLEOCR_MODEL"
 
+ENV_FORENSICS_ENABLED = "PAPER_REVIEW_FORENSICS_ENABLED"
+ENV_FORENSICS_VISION_BASE_URL = "PAPER_REVIEW_FORENSICS_VISION_BASE_URL"
+ENV_FORENSICS_VISION_MODEL = "PAPER_REVIEW_FORENSICS_VISION_MODEL"
+
 _LLM_ENV_FIELDS: tuple[tuple[str, str], ...] = (
     ("base_url", ENV_LLM_BASE_URL),
     ("model", ENV_LLM_MODEL),
@@ -30,6 +35,8 @@ _OCR_MODES = frozenset({"auto", "always", "local"})
 _CLOUD_PROVIDERS = frozenset({"mineru", "paddleocr"})
 _FALLBACK_PROVIDERS = frozenset({"mineru", "paddleocr"})
 _FALLBACK_DISABLED = "none"
+_BOOL_TRUE = frozenset({"true", "1"})
+_BOOL_FALSE = frozenset({"false", "0"})
 
 
 def _non_empty(env: Mapping[str, str], name: str) -> str | None:
@@ -45,6 +52,27 @@ def _non_empty(env: Mapping[str, str], name: str) -> str | None:
     value = env.get(name, "")
     stripped = value.strip()
     return stripped if stripped else None
+
+
+def _bool(env: Mapping[str, str], name: str) -> bool | None:
+    """读取环境变量并解析为布尔值（true/false/1/0 大小写不敏感）。
+
+    Args:
+        env: 环境变量映射。
+        name: 环境变量名。
+
+    Returns:
+        解析得到的布尔值；缺失、空串或非法取值时为 None。
+    """
+    value = _non_empty(env, name)
+    if value is None:
+        return None
+    lowered = value.lower()
+    if lowered in _BOOL_TRUE:
+        return True
+    if lowered in _BOOL_FALSE:
+        return False
+    return None
 
 
 def _positive_int(env: Mapping[str, str], name: str) -> int | None:
@@ -90,6 +118,7 @@ def apply_env_overrides(
     if context_window is not None:
         data["llm"]["context_window"] = context_window
     _apply_ocr_overrides(data["ocr"], source)
+    _apply_forensics_overrides(data["forensics"], source)
     return AppConfig.model_validate(data)
 
 
@@ -114,6 +143,28 @@ def _apply_ocr_overrides(
         ocr["fallback_provider"] = ""
     elif fallback in _FALLBACK_PROVIDERS:
         ocr["fallback_provider"] = fallback
+
+
+def _apply_forensics_overrides(
+    forensics: dict[str, Any],
+    env: Mapping[str, str],
+) -> None:
+    """将取证会话环境变量写入配置字典（就地修改）。
+
+    Args:
+        forensics: ``AppConfig.forensics`` 对应的配置字典。
+        env: 环境变量映射。
+    """
+    enabled = _bool(env, ENV_FORENSICS_ENABLED)
+    if enabled is not None:
+        forensics["enabled"] = enabled
+    vision: dict[str, Any] = forensics["vision"]
+    base_url = _non_empty(env, ENV_FORENSICS_VISION_BASE_URL)
+    if base_url is not None:
+        vision["base_url"] = base_url
+    model = _non_empty(env, ENV_FORENSICS_VISION_MODEL)
+    if model is not None:
+        vision["model"] = model
 
 
 def llm_api_key_from_env(env: Mapping[str, str] | None = None) -> str | None:

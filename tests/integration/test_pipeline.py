@@ -804,3 +804,45 @@ def test_cloud_order_contract() -> None:
         "paddleocr",
         "mineru",
     ]
+
+
+def test_directory_data_documents_not_extracted(tmp_path: Path) -> None:
+    """目录模式发现的 SI 数据文件不进入抽取与审查流程。"""
+    root = tmp_path / "papers"
+    pdf_path = root / "paper.pdf"
+    sha256 = _write_pdf(pdf_path, _factory.single_column_pdf())
+    (root / "seed42.xlsx").write_bytes(b"fake-xlsx")
+    (root / "values.csv").write_text("value\n0.1\n", encoding="utf-8")
+    (root / "notes.txt").write_text("0.1 0.2\n", encoding="utf-8")
+    out_root = tmp_path / "reports"
+    client, requests = _make_client()
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [root],
+        cfg=_cfg(),
+        prompt=_PROMPT,
+        output_dir=out_root,
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    assert len(requests) == 1
+    events = _events(stream)
+    extract_started = [
+        event for event in events if event["event"] == "extract_started"
+    ]
+    assert [event["file"] for event in extract_started] == ["paper.pdf"]
+    paper_started = next(
+        event for event in events if event["event"] == "paper_started"
+    )
+    assert paper_started["files"] == ["paper.pdf"]
+    paper_id = summary.outcomes[0].paper_id
+    report_dir = out_root / paper_id
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["paper"]["documents"] == [
+        {"file": "paper.pdf", "role": "main", "sha256": sha256},
+    ]
+    assert len(data["run"]["extraction"]) == 1
+    assert data["run"]["extraction"][0]["file"] == "paper.pdf"

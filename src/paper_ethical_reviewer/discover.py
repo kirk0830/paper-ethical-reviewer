@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 _CHUNK_SIZE = 1024 * 1024
+_DATA_SUFFIXES = frozenset({".xlsx", ".csv", ".txt"})
 
 _SI_WORD_RE = re.compile(
     r"(?<![a-z0-9])"
@@ -52,12 +53,15 @@ class PaperSpec:
     Attributes:
         paper_id: 安全化来源名加下划线与正文 sha256 前 8 位。
         source_name: 来源名：文件夹名或正文 PDF 的文件名 stem。
-        documents: 文档元组，正文在前。
+        documents: PDF 文档元组，正文在前。
+        data_documents: 同目录 SI 数据文件元组（xlsx/csv/txt，role 为
+            ``"si"``），按文件名不区分大小写排序；仅目录模式收集。
     """
 
     paper_id: str
     source_name: str
     documents: tuple[DocumentSpec, ...]
+    data_documents: tuple[DocumentSpec, ...] = ()
 
 
 def discover_papers(
@@ -98,6 +102,11 @@ def _is_pdf(path: Path) -> bool:
     return path.is_file() and path.suffix.lower() == ".pdf"
 
 
+def _is_data_file(path: Path) -> bool:
+    """判断路径是否为 xlsx/csv/txt（大小写不敏感）的普通文件。"""
+    return path.is_file() and path.suffix.lower() in _DATA_SUFFIXES
+
+
 def _is_si_stem(stem: str) -> bool:
     """判断文件名 stem 是否匹配 SI 命名模式（大小写不敏感）。"""
     lowered = stem.lower()
@@ -129,11 +138,10 @@ def _name_sort_key(path: Path) -> tuple[str, str]:
     return (path.name.lower(), path.name)
 
 
-def _build_paper(
-    source_name: str,
-    entries: Sequence[tuple[Path, str]],
-) -> PaperSpec:
-    """按给定顺序组装文档、按 sha256 去重并生成 PaperSpec。"""
+def _build_documents(
+    entries: Iterable[tuple[Path, str]],
+) -> tuple[DocumentSpec, ...]:
+    """按给定顺序组装 DocumentSpec，并按 sha256 去重。"""
     documents: list[DocumentSpec] = []
     seen: set[str] = set()
     for path, role in entries:
@@ -145,12 +153,34 @@ def _build_paper(
         documents.append(
             DocumentSpec(path=resolved, role=role, sha256=digest),
         )
+    return tuple(documents)
+
+
+def _build_paper(
+    source_name: str,
+    entries: Sequence[tuple[Path, str]],
+    data_paths: Sequence[Path] = (),
+) -> PaperSpec:
+    """按给定顺序组装文档、按 sha256 去重并生成 PaperSpec。
+
+    Args:
+        source_name: 来源名。
+        entries: PDF 路径与角色的序列，正文在前。
+        data_paths: 同目录 SI 数据文件路径序列（xlsx/csv/txt）。
+
+    Returns:
+        组装好的 PaperSpec。
+    """
+    documents = _build_documents(entries)
+    ordered_data = sorted(data_paths, key=_name_sort_key)
+    data_documents = _build_documents((path, "si") for path in ordered_data)
     safe_name = _sanitize_name(source_name)
     main_sha = documents[0].sha256
     return PaperSpec(
         paper_id=f"{safe_name}_{main_sha[:8]}",
         source_name=source_name,
-        documents=tuple(documents),
+        documents=documents,
+        data_documents=data_documents,
     )
 
 
@@ -175,8 +205,18 @@ def _build_paper_from_files(paths: Sequence[Path]) -> PaperSpec:
 def _build_directory_paper(
     source_name: str,
     pdfs: Sequence[Path],
+    data_files: Sequence[Path] = (),
 ) -> PaperSpec:
-    """对同一目录下的直接 PDF 判定正文与 SI 角色并组装。"""
+    """对同一目录下的直接 PDF 判定正文与 SI 角色并组装。
+
+    Args:
+        source_name: 来源名。
+        pdfs: 同目录直接包含的 PDF 路径序列。
+        data_files: 同目录直接包含的 SI 数据文件路径序列。
+
+    Returns:
+        组装好的 PaperSpec。
+    """
     ordered = sorted(pdfs, key=_name_sort_key)
     main_index = next(
         (
@@ -195,7 +235,7 @@ def _build_directory_paper(
         for index, path in enumerate(ordered)
         if index != main_index
     )
-    return _build_paper(source_name, entries)
+    return _build_paper(source_name, entries, data_files)
 
 
 def _has_pdf_below(directory: Path) -> bool:
@@ -215,17 +255,22 @@ def _discover_directory(root: Path, batch: bool) -> list[PaperSpec]:
             raise DiscoverError(
                 f"--batch 只用于二级文件夹模式，当前为平铺目录: {root}"
             )
-        return [_build_directory_paper(root.name, pdfs)]
+        data_files = [item for item in children if _is_data_file(item)]
+        return [_build_directory_paper(root.name, pdfs, data_files)]
     if not subdirs:
         raise DiscoverError(f"目录为空或不含 PDF: {root}")
     papers: list[PaperSpec] = []
     for subdir in sorted(subdirs, key=_name_sort_key):
-        sub_pdfs = [item for item in subdir.iterdir() if _is_pdf(item)]
+        sub_children = list(subdir.iterdir())
+        sub_pdfs = [item for item in sub_children if _is_pdf(item)]
         if not sub_pdfs:
             if _has_pdf_below(subdir):
                 raise DiscoverError(f"目录层级过深，PDF 位于更深层: {subdir}")
             continue
-        papers.append(_build_directory_paper(subdir.name, sub_pdfs))
+        sub_data = [item for item in sub_children if _is_data_file(item)]
+        papers.append(
+            _build_directory_paper(subdir.name, sub_pdfs, sub_data),
+        )
     if not papers:
         raise DiscoverError(f"没有任何子目录包含 PDF: {root}")
     return papers
