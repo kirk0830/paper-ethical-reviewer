@@ -6,7 +6,13 @@
  */
 
 import type { OpenDialogOptions } from '@tauri-apps/plugin-dialog';
-import { ALL_EFFORTS, type Settings } from './types';
+import {
+  ALL_EFFORTS,
+  CONTEXT_WINDOWS,
+  DEFAULT_CONTEXT_WINDOW,
+  type ModelEntry,
+  type Settings,
+} from './types';
 
 const MOCK_PAPER_ID = 'demo-paper-0001';
 const MOCK_REPORT_DIR = 'D:\\Downloads\\reports\\demo-paper-0001';
@@ -22,11 +28,97 @@ let cancelled = false;
 let settings: Settings = {
   base_url: '',
   api_key: '',
-  models: ['DeepSeek-V4.1-Flash-1214'],
+  models: [
+    {
+      name: 'DeepSeek-V4.1-Flash-1214',
+      efforts: [...ALL_EFFORTS],
+      context_windows: [...CONTEXT_WINDOWS],
+    },
+  ],
   selected_model: 'DeepSeek-V4.1-Flash-1214',
-  supported_efforts: [...ALL_EFFORTS],
   selected_effort: '',
+  selected_context_window: DEFAULT_CONTEXT_WINDOW,
 };
+
+function cloneSettings(value: Settings): Settings {
+  return {
+    base_url: value.base_url,
+    api_key: value.api_key,
+    models: value.models.map((entry) => ({
+      name: entry.name,
+      efforts: [...entry.efforts],
+      context_windows: [...entry.context_windows],
+    })),
+    selected_model: value.selected_model,
+    selected_effort: value.selected_effort,
+    selected_context_window: value.selected_context_window,
+  };
+}
+
+function normalizeEfforts(raw: string[]): string[] {
+  return ALL_EFFORTS.filter((valid) => raw.some((v) => v.trim() === valid));
+}
+
+function normalizeContextWindows(raw: string[]): string[] {
+  const windows = CONTEXT_WINDOWS.filter((valid) =>
+    raw.some((v) => v.trim() === valid),
+  );
+  return windows.length === 0 ? [DEFAULT_CONTEXT_WINDOW] : windows;
+}
+
+function validateSettings(input: Settings): Settings {
+  const baseUrl = input.base_url.trim();
+  const apiKey = input.api_key;
+  const models: ModelEntry[] = [];
+  for (const entry of input.models) {
+    const name = entry.name.trim();
+    if (
+      name.length === 0 ||
+      models.some((existing) => existing.name === name)
+    ) {
+      continue;
+    }
+    models.push({
+      name,
+      efforts: normalizeEfforts(entry.efforts ?? []),
+      context_windows: normalizeContextWindows(entry.context_windows ?? []),
+    });
+  }
+  if (models.length === 0) {
+    return {
+      base_url: baseUrl,
+      api_key: apiKey,
+      models,
+      selected_model: '',
+      selected_effort: '',
+      selected_context_window: '',
+    };
+  }
+  const requested = input.selected_model.trim();
+  const model = models.find((entry) => entry.name === requested) ?? models[0];
+  const requestedEffort = input.selected_effort.trim();
+  const selectedEffort =
+    requestedEffort.length > 0 && model.efforts.includes(requestedEffort)
+      ? requestedEffort
+      : '';
+  const requestedWindow = input.selected_context_window.trim();
+  let selectedWindow: string;
+  if (model.context_windows.includes(requestedWindow)) {
+    selectedWindow = requestedWindow;
+  } else if (model.context_windows.includes(DEFAULT_CONTEXT_WINDOW)) {
+    selectedWindow = DEFAULT_CONTEXT_WINDOW;
+  } else {
+    selectedWindow = model.context_windows[0];
+  }
+  return {
+    base_url: baseUrl,
+    api_key: apiKey,
+    models,
+    selected_model: model.name,
+    selected_effort: selectedEffort,
+    selected_context_window: selectedWindow,
+  };
+}
 
 function emit(event: string, payload: unknown): void {
   const handlers = listeners.get(event);
@@ -181,25 +273,10 @@ export async function mockInvoke<T>(
 ): Promise<T> {
   switch (cmd) {
     case 'get_settings':
-      return { ...settings, models: [...settings.models], supported_efforts: [...settings.supported_efforts] } as T;
+      return cloneSettings(settings) as T;
     case 'save_settings': {
       const next = (args?.settings ?? {}) as Settings;
-      const models = next.models
-        .map((item) => item.trim())
-        .filter((item, index, arr) => item.length > 0 && arr.indexOf(item) === index);
-      if (models.length === 0) {
-        throw new Error('支持的模型列表不能为空');
-      }
-      settings = {
-        base_url: next.base_url.trim(),
-        api_key: next.api_key,
-        models,
-        selected_model: next.selected_model.trim(),
-        supported_efforts: ALL_EFFORTS.filter((effort) =>
-          next.supported_efforts.includes(effort),
-        ),
-        selected_effort: next.selected_effort.trim(),
-      };
+      settings = validateSettings(next);
       await delay(250);
       return undefined as T;
     }

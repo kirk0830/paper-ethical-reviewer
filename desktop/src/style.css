@@ -118,7 +118,7 @@ select {
 
 #app {
   display: grid;
-  grid-template-rows: 56px 1fr;
+  grid-template-rows: 56px 1fr auto;
   height: 100vh;
   overflow: hidden;
 }
@@ -1245,12 +1245,235 @@ select {
   box-shadow: 0 0 0 4px var(--focus-ring);
 }
 
+/* ---------- Model table & nested modal (ADR-0008) ---------- */
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.section-note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.btn--sm {
+  height: 30px;
+  padding: 0 var(--space-3);
+  font-size: 13px;
+}
+
+.model-table-wrap {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+}
+
+.model-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.model-table th,
+.model-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--separator);
+}
+
+.model-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.model-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.model-table__empty {
+  padding: var(--space-4) var(--space-3);
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.model-table__actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.model-table__none {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.pill-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  background-color: var(--surface-tint);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.icon-btn--danger:hover:not(:disabled) {
+  background-color: var(--danger-bg);
+  color: var(--danger);
+}
+
+.modal--nested {
+  z-index: 150;
+}
+
+.modal-card--narrow {
+  width: 480px;
+}
+
+.modal-footer--start {
+  justify-content: flex-start;
+}
+
+.fieldset-plain {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.fieldset-plain > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+.advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.advanced__toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.advanced__toggle:hover {
+  color: var(--text);
+  background-color: var(--surface-tint);
+}
+
+.advanced__toggle > span[data-icon] {
+  display: inline-flex;
+  transition: transform 0.15s ease;
+}
+
+.advanced__toggle[aria-expanded="true"] > span[data-icon] {
+  transform: rotate(90deg);
+}
+
+.advanced__panel {
+  padding: var(--space-3);
+  background-color: var(--canvas);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+}
+
+/* ---------- Bottom status bar ---------- */
+
+.statusbar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 24px;
+  background-color: var(--surface);
+  border-top: 1px solid var(--separator);
+}
+
+.statusbar__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text);
+}
+
+.statusbar__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.statusbar__dot--red {
+  background-color: var(--danger);
+}
+
+.statusbar__dot--yellow {
+  background-color: var(--warning);
+}
+
+.statusbar__dot--green {
+  background-color: var(--success);
+}
+
+.statusbar__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar__credit {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-secondary);
+  font-style: italic;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
 /* ---------- Toast ---------- */
 
 .toast-region {
   position: fixed;
   right: var(--space-5);
-  bottom: var(--space-5);
+  bottom: 64px;
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -1337,9 +1560,13 @@ select {
 @media (max-width: 979px) {
   #app {
     overflow: auto;
-    grid-template-rows: 56px auto;
+    grid-template-rows: 56px auto auto;
     height: auto;
     min-height: 100vh;
+  }
+
+  .statusbar {
+    padding: 8px var(--space-4);
   }
 
   .workspace {

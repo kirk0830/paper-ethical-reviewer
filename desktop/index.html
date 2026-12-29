@@ -28,6 +28,29 @@
 
       <main class="workspace">
         <aside class="sidebar">
+          <section class="card" aria-labelledby="model-params-title">
+            <h2 class="card__title" id="model-params-title">
+              <span data-icon="sliders"></span><span>模型与参数</span>
+            </h2>
+            <div class="field">
+              <label class="field-label" for="home-model-select">模型</label>
+              <select id="home-model-select" class="select"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="home-effort-select">思考强度</label>
+              <select id="home-effort-select" class="select"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="home-context-select"
+                >上下文窗口</label
+              >
+              <select id="home-context-select" class="select"></select>
+            </div>
+            <p id="home-model-hint" class="hint" hidden>
+              请先在设置中添加模型
+            </p>
+          </section>
+
           <section class="card" aria-labelledby="input-title">
             <h2 class="card__title" id="input-title">
               <span data-icon="file"></span><span>论文输入</span>
@@ -235,7 +258,10 @@
             <div id="settings-error" class="form-error" role="alert" hidden></div>
 
             <section class="form-section">
-              <h3 class="section-label">服务连接</h3>
+              <div class="section-head">
+                <h3 class="section-label">服务连接</h3>
+                <span class="section-note">当前仅支持一个供应商</span>
+              </div>
               <div class="field">
                 <label class="field-label" for="base-url-input">Base URL</label>
                 <input
@@ -273,42 +299,28 @@
             </section>
 
             <section class="form-section">
-              <h3 class="section-label">模型</h3>
-              <div class="field">
-                <label class="field-label">支持的模型</label>
-                <ul id="models-list" class="models-list"></ul>
-                <div class="inline-row">
-                  <input
-                    id="model-input"
-                    class="input"
-                    type="text"
-                    placeholder="输入模型名后点击添加"
-                    autocomplete="off"
-                    spellcheck="false"
-                    aria-label="待添加的模型名"
-                  />
-                  <button id="add-model-btn" type="button" class="btn btn--secondary">
-                    <span data-icon="plus"></span><span>添加</span>
-                  </button>
-                </div>
+              <div class="section-head">
+                <h3 class="section-label">已添加</h3>
+                <button
+                  id="add-model-btn"
+                  type="button"
+                  class="btn btn--secondary btn--sm"
+                >
+                  <span data-icon="plus"></span><span>添加模型</span>
+                </button>
               </div>
-              <div class="field">
-                <label class="field-label" for="selected-model-select">当前模型</label>
-                <select id="selected-model-select" class="select"></select>
-              </div>
-            </section>
-
-            <section class="form-section">
-              <h3 class="section-label">推理深度</h3>
-              <div class="field">
-                <p class="hint hint--tight">
-                  勾选服务支持的档位；「本次档位」决定审查时注入的 reasoning_effort。
-                </p>
-                <div id="efforts-group" class="efforts-group"></div>
-              </div>
-              <div class="field">
-                <label class="field-label" for="selected-effort-select">本次档位</label>
-                <select id="selected-effort-select" class="select"></select>
+              <div class="model-table-wrap">
+                <table class="model-table" aria-label="已添加模型">
+                  <thead>
+                    <tr>
+                      <th scope="col">模型名称</th>
+                      <th scope="col">思考强度</th>
+                      <th scope="col">上下文窗口</th>
+                      <th scope="col">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="models-tbody"></tbody>
+                </table>
               </div>
             </section>
           </div>
@@ -323,6 +335,98 @@
           </div>
         </div>
       </div>
+
+      <div
+        id="model-modal"
+        class="modal modal--nested"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="model-modal-title"
+        hidden
+      >
+        <div class="modal-card modal-card--narrow">
+          <div class="modal-header">
+            <h2 id="model-modal-title" class="modal-title">添加模型</h2>
+            <button
+              id="model-modal-close-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="关闭模型编辑"
+            ></button>
+          </div>
+          <div class="modal-body">
+            <div id="model-form-error" class="form-error" role="alert" hidden></div>
+            <div class="field">
+              <label class="field-label" for="model-name-input"
+                >模型代号（model-name）</label
+              >
+              <input
+                id="model-name-input"
+                class="input"
+                type="text"
+                placeholder="DeepSeek-V4.1-Flash-1214"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <fieldset class="field fieldset-plain">
+              <legend class="field-label">思考强度（reasoning effort）</legend>
+              <div id="model-efforts-group" class="efforts-group"></div>
+              <p class="hint">
+                勾选该模型支持的档位；可全不选，表示该模型不支持思考强度。
+              </p>
+            </fieldset>
+            <div class="advanced">
+              <button
+                id="advanced-toggle"
+                type="button"
+                class="advanced__toggle"
+                aria-expanded="false"
+                aria-controls="advanced-panel"
+              >
+                <span data-icon="chevron"></span><span>高级选项</span>
+              </button>
+              <fieldset
+                id="advanced-panel"
+                class="field fieldset-plain advanced__panel"
+                hidden
+              >
+                <legend class="field-label">上下文窗口</legend>
+                <div id="model-context-group" class="efforts-group"></div>
+                <p class="hint">该模型支持的上下文长度，默认 400K。</p>
+              </fieldset>
+            </div>
+          </div>
+          <div class="modal-footer modal-footer--start">
+            <button id="model-save-btn" type="button" class="btn btn--primary">
+              保存
+            </button>
+            <button id="model-clear-btn" type="button" class="btn btn--secondary">
+              清空
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <footer class="statusbar">
+        <div
+          id="global-status"
+          class="statusbar__status"
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            id="global-status-dot"
+            class="statusbar__dot statusbar__dot--green"
+          ></span>
+          <span id="global-status-text" class="statusbar__text"
+            >就绪，点击即可开始</span
+          >
+        </div>
+        <div class="statusbar__credit">
+          Developer: kirk0830 &lt;yike.huang@aliyun.com&gt;
+        </div>
+      </footer>
 
       <div id="toast-region" class="toast-region" aria-live="polite"></div>
     </div>

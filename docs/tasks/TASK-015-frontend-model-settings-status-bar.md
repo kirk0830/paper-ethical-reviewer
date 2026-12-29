@@ -1,6 +1,6 @@
 # TASK-015: 前端——按模型设置页、主页模型与参数三级联动、底部状态栏与署名
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-014（后端新 Settings 结构与上下文窗口注入）、TASK-013（界面基线）
 - 设计依据：`docs/adr/0008-per-model-settings-status-bar.md`（§3 设置页、§4 主页联动、§5 状态栏）；ADR-0007（视觉令牌/组件基线）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -136,4 +136,4 @@ interface Settings {
 
 ## 验收记录
 
-（组长验收后追加）
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：`npm run build` ✓（17 模块，CSS 23.25 kB / JS 136.19 kB）、`cargo test` 24 passed ✓、`cargo fmt --check` ✓、dist 无 mock 残留 ✓；`git status` 仅 6 个前端文件。代码审阅：types.ts 新结构 + CONTEXT_WINDOWS/DEFAULT_CONTEXT_WINDOW；main.ts `deriveStatus` 纯函数六态优先级正确（红未配置含缺项细化 → 黄运行中 → 红报错 → 黄未选路径 → 绿已完成 → 绿就绪）、`renderHomeControls` 三级联动（无模型禁用+提示、切换模型重置 effort ""/context 400K 或首项）、`persistSelection` 串行保存+refresh、模型表格 createPills/编辑删除（删除所选联动重置）、嵌套模态 resetModelForm/saveModelForm（重名校验、context 空补 400K、efforts 过滤）/clearModelForm/高级选项折叠/独立焦点陷阱/Esc stopPropagation 逐层关闭/焦点归还、saveSettings 提交+refresh、运行态 lastRunError/lastRunSucceeded 联动与 clearRunOutcome；index.html 模型参数卡/供应商节+备注/已添加表格/嵌套小页面左下保存清空/底部状态栏+署名；style.css 状态灯三色映射语义令牌、表格 sticky/胶囊/嵌套 z-index 150/高级面板/署名斜体/响应式。浏览器实测初始态：三行网格 56/1061/49、模型下拉默认 DeepSeek、effort 不设置+五档、context 200K/400K/1M 默认 400K、状态灯红 #b3261e +「未配置供应商：请填写 Base URL、API Key」、署名 italic #546371、控制台 0 error/warn。未验证项：设置/嵌套模态打开后的表格渲染与交互、三级联动实际点击、状态灯六态切换需可见浏览器面板（当前关闭，指针点击不可用），以代码审阅为准；真实窗口交互由用户运行 `npm run tauri dev` 最终确认。提交：本次 `feat` commit。

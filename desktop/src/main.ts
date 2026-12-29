@@ -4,6 +4,9 @@ import { icon, type IconName } from './icons';
 import { decorateReport, extractRisk, renderReport } from './markdown';
 import {
   ALL_EFFORTS,
+  CONTEXT_WINDOWS,
+  DEFAULT_CONTEXT_WINDOW,
+  type ModelEntry,
   type RunEventPayload,
   type RunExitPayload,
   type Settings,
@@ -29,6 +32,14 @@ type StepState = 'pending' | 'active' | 'done' | 'error' | 'skip';
 type RunKind = 'review' | 'extract';
 
 // ---------- DOM references ----------
+
+const homeModelSelect = byId<HTMLSelectElement>('home-model-select');
+const homeEffortSelect = byId<HTMLSelectElement>('home-effort-select');
+const homeContextSelect = byId<HTMLSelectElement>('home-context-select');
+const homeModelHint = byId<HTMLParagraphElement>('home-model-hint');
+
+const globalStatusDot = byId<HTMLSpanElement>('global-status-dot');
+const globalStatusText = byId<HTMLSpanElement>('global-status-text');
 
 const themeToggle = byId<HTMLButtonElement>('theme-toggle');
 const settingsBtn = byId<HTMLButtonElement>('settings-btn');
@@ -68,16 +79,25 @@ const settingsCloseBtn = byId<HTMLButtonElement>('settings-close-btn');
 const baseUrlInput = byId<HTMLInputElement>('base-url-input');
 const apiKeyInput = byId<HTMLInputElement>('api-key-input');
 const apiKeyToggle = byId<HTMLButtonElement>('api-key-toggle');
-const modelsList = byId<HTMLUListElement>('models-list');
-const modelInput = byId<HTMLInputElement>('model-input');
+const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
-const selectedModelSelect = byId<HTMLSelectElement>('selected-model-select');
-const effortsGroup = byId<HTMLDivElement>('efforts-group');
-const selectedEffortSelect = byId<HTMLSelectElement>('selected-effort-select');
 const settingsError = byId<HTMLDivElement>('settings-error');
 const settingsCancelBtn = byId<HTMLButtonElement>('settings-cancel-btn');
 const settingsSaveBtn = byId<HTMLButtonElement>('settings-save-btn');
 const saveSpinner = settingsSaveBtn.querySelector<HTMLSpanElement>('[data-spinner]');
+
+const modelModal = byId<HTMLDivElement>('model-modal');
+const modelModalCard = modelModal.querySelector<HTMLDivElement>('.modal-card');
+const modelModalTitle = byId<HTMLHeadingElement>('model-modal-title');
+const modelModalCloseBtn = byId<HTMLButtonElement>('model-modal-close-btn');
+const modelNameInput = byId<HTMLInputElement>('model-name-input');
+const modelEffortsGroup = byId<HTMLDivElement>('model-efforts-group');
+const modelContextGroup = byId<HTMLDivElement>('model-context-group');
+const advancedToggle = byId<HTMLButtonElement>('advanced-toggle');
+const advancedPanel = byId<HTMLFieldSetElement>('advanced-panel');
+const modelFormError = byId<HTMLDivElement>('model-form-error');
+const modelSaveBtn = byId<HTMLButtonElement>('model-save-btn');
+const modelClearBtn = byId<HTMLButtonElement>('model-clear-btn');
 
 // ---------- State ----------
 
@@ -86,10 +106,22 @@ let runKind: RunKind = 'review';
 let runFinishedSeen = false;
 let currentReportDir = '';
 
-let modalModels: string[] = [];
-let modalSelectedModel = '';
-let modalSupportedEfforts = new Set<string>();
+let currentSettings: Settings | null = null;
 let settingsOpener: HTMLElement | null = null;
+
+let modalModels: ModelEntry[] = [];
+let modalSelectedModel = '';
+let modalSelectedEffort = '';
+let modalSelectedContext = '';
+
+let editingModelName: string | null = null;
+let modelFormEfforts = new Set<string>();
+let modelFormContexts = new Set<string>();
+let modelModalOpener: HTMLElement | null = null;
+
+let lastRunError = '';
+let lastRunSucceeded = false;
+let saveQueue: Promise<void> = Promise.resolve();
 
 let logStick = true;
 
@@ -191,6 +223,193 @@ function formatEventDetail(payload: RunEventPayload): string {
     }
   }
   return Object.keys(rest).length > 0 ? JSON.stringify(rest) : '';
+}
+
+// ---------- Global status bar ----------
+
+type GlobalTone = 'red' | 'yellow' | 'green';
+
+interface GlobalStatus {
+  tone: GlobalTone;
+  text: string;
+}
+
+interface GlobalStatusState {
+  baseUrl: string;
+  apiKey: string;
+  modelCount: number;
+  running: boolean;
+  lastRunError: string;
+  path: string;
+  lastRunSucceeded: boolean;
+}
+
+function deriveStatus(state: GlobalStatusState): GlobalStatus {
+  const missingUrl = state.baseUrl.trim().length === 0;
+  const missingKey = state.apiKey.length === 0;
+  const missingModels = state.modelCount === 0;
+  if (missingUrl || missingKey || missingModels) {
+    const fill: string[] = [];
+    if (missingUrl) {
+      fill.push('Base URL');
+    }
+    if (missingKey) {
+      fill.push('API Key');
+    }
+    let text = '';
+    if (fill.length > 0) {
+      text = `请填写 ${fill.join('、')}`;
+    }
+    if (missingModels) {
+      text = text.length > 0 ? `${text}并添加模型` : '请添加模型';
+    }
+    return { tone: 'red', text: `未配置供应商：${text}` };
+  }
+  if (state.running) {
+    return { tone: 'yellow', text: '运行中' };
+  }
+  if (state.lastRunError.length > 0) {
+    return { tone: 'red', text: `运行报错：${state.lastRunError}` };
+  }
+  if (state.path.trim().length === 0) {
+    return { tone: 'yellow', text: '待开始，请选择文件/文件夹' };
+  }
+  if (state.lastRunSucceeded) {
+    return { tone: 'green', text: '已完成' };
+  }
+  return { tone: 'green', text: '就绪，点击即可开始' };
+}
+
+function updateGlobalStatus(): void {
+  const settings = currentSettings;
+  const status = deriveStatus({
+    baseUrl: settings?.base_url ?? '',
+    apiKey: settings?.api_key ?? '',
+    modelCount: settings?.models.length ?? 0,
+    running,
+    lastRunError,
+    path: pathInput.value,
+    lastRunSucceeded,
+  });
+  globalStatusDot.className = `statusbar__dot statusbar__dot--${status.tone}`;
+  globalStatusText.textContent = status.text;
+  globalStatusText.title = status.text;
+}
+
+function clearRunOutcome(): void {
+  lastRunError = '';
+  lastRunSucceeded = false;
+  updateGlobalStatus();
+}
+
+// ---------- Home model controls ----------
+
+function cloneModelEntry(entry: ModelEntry): ModelEntry {
+  return {
+    name: entry.name,
+    efforts: [...entry.efforts],
+    context_windows: [...entry.context_windows],
+  };
+}
+
+function cloneSettings(value: Settings): Settings {
+  return {
+    base_url: value.base_url,
+    api_key: value.api_key,
+    models: value.models.map(cloneModelEntry),
+    selected_model: value.selected_model,
+    selected_effort: value.selected_effort,
+    selected_context_window: value.selected_context_window,
+  };
+}
+
+function defaultContextFor(entry: ModelEntry): string {
+  if (entry.context_windows.includes(DEFAULT_CONTEXT_WINDOW)) {
+    return DEFAULT_CONTEXT_WINDOW;
+  }
+  return entry.context_windows[0] ?? '';
+}
+
+function appendOption(
+  select: HTMLSelectElement,
+  value: string,
+  label: string,
+): void {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  select.appendChild(option);
+}
+
+function renderHomeControls(): void {
+  const settings = currentSettings;
+  const models = settings?.models ?? [];
+  const hasModels = models.length > 0;
+  homeModelSelect.disabled = !hasModels;
+  homeEffortSelect.disabled = !hasModels;
+  homeContextSelect.disabled = !hasModels;
+  homeModelHint.hidden = hasModels;
+  homeModelSelect.replaceChildren();
+  homeEffortSelect.replaceChildren();
+  homeContextSelect.replaceChildren();
+  if (!hasModels || settings === null) {
+    appendOption(homeModelSelect, '', '—');
+    appendOption(homeEffortSelect, '', '—');
+    appendOption(homeContextSelect, '', '—');
+    return;
+  }
+  for (const entry of models) {
+    appendOption(homeModelSelect, entry.name, entry.name);
+  }
+  const selectedModel = models.some(
+    (entry) => entry.name === settings.selected_model,
+  )
+    ? settings.selected_model
+    : models[0].name;
+  homeModelSelect.value = selectedModel;
+  const entry = models.find((item) => item.name === selectedModel) ?? models[0];
+  appendOption(homeEffortSelect, '', '不设置');
+  for (const effort of entry.efforts) {
+    appendOption(homeEffortSelect, effort, effort);
+  }
+  homeEffortSelect.value = entry.efforts.includes(settings.selected_effort)
+    ? settings.selected_effort
+    : '';
+  for (const window of entry.context_windows) {
+    appendOption(homeContextSelect, window, window);
+  }
+  homeContextSelect.value = entry.context_windows.includes(
+    settings.selected_context_window,
+  )
+    ? settings.selected_context_window
+    : defaultContextFor(entry);
+}
+
+async function refreshSettings(): Promise<void> {
+  const settings = await invoke<Settings>('get_settings');
+  currentSettings = settings;
+  renderHomeControls();
+  updateGlobalStatus();
+}
+
+function persistSelection(): void {
+  if (currentSettings === null) {
+    return;
+  }
+  const snapshot = cloneSettings(currentSettings);
+  saveQueue = saveQueue.then(async () => {
+    try {
+      await invoke<void>('save_settings', { settings: snapshot });
+      await refreshSettings();
+    } catch (error) {
+      showToast(`保存模型参数失败：${errorMessage(error)}`, 'error');
+      try {
+        await refreshSettings();
+      } catch {
+        // Keep current UI state when re-reading settings also fails.
+      }
+    }
+  });
 }
 
 // ---------- Path validation ----------
@@ -390,6 +609,7 @@ function setRunning(value: boolean): void {
   extractBtn.disabled = value;
   cancelBtn.disabled = !value;
   runProgress.hidden = !value;
+  updateGlobalStatus();
 }
 
 // ---------- Log console ----------
@@ -538,6 +758,8 @@ async function startRun(kind: RunKind): Promise<void> {
   }
   runKind = kind;
   runFinishedSeen = false;
+  lastRunError = '';
+  lastRunSucceeded = false;
   runDetails = {};
   resetSteps(kind);
   renderDetails();
@@ -559,6 +781,9 @@ async function startRun(kind: RunKind): Promise<void> {
     stopElapsed();
     setBadge('failed');
     const message = errorMessage(error);
+    lastRunError = `启动失败：${message}`;
+    lastRunSucceeded = false;
+    updateGlobalStatus();
     setStatusLine(`启动失败：${message}`);
     appendLog(`[错误] 启动失败：${message}`);
   }
@@ -676,6 +901,8 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       setBadge('failed');
       runDetails.paper = paperId;
       renderDetails();
+      lastRunError = `论文处理失败：${paperId}：${error}`;
+      lastRunSucceeded = false;
       setStatusLine(`论文处理失败：${paperId}：${error}`);
       break;
     }
@@ -694,7 +921,18 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       setBadge(state);
       const suffix = cancelled ? '（已取消）' : '';
       setStatusLine(`运行结束：成功 ${ok} 篇，失败 ${failed} 篇${suffix}`);
+      if (cancelled) {
+        lastRunError = '';
+        lastRunSucceeded = false;
+      } else if (failed > 0 || ok === 0) {
+        lastRunError = `运行结束：成功 ${ok} 篇，失败 ${failed} 篇`;
+        lastRunSucceeded = false;
+      } else {
+        lastRunError = '';
+        lastRunSucceeded = true;
+      }
       setRunning(false);
+      updateGlobalStatus();
       break;
     }
     default:
@@ -722,6 +960,17 @@ function handleRunExit(payload: RunExitPayload): void {
       setBadge('failed');
     }
   }
+  if (payload.cancelled) {
+    lastRunError = '';
+    lastRunSucceeded = false;
+  } else if (payload.code === 0) {
+    lastRunError = '';
+    lastRunSucceeded = true;
+  } else {
+    lastRunError = `进程退出码 ${payload.code}`;
+    lastRunSucceeded = false;
+  }
+  updateGlobalStatus();
   if (
     payload.kind === 'extract' &&
     payload.code === 0 &&
@@ -755,6 +1004,16 @@ function hideSettingsError(): void {
   settingsError.hidden = true;
 }
 
+function showModelFormError(message: string): void {
+  modelFormError.textContent = message;
+  modelFormError.hidden = false;
+}
+
+function hideModelFormError(): void {
+  modelFormError.textContent = '';
+  modelFormError.hidden = true;
+}
+
 function updateApiKeyToggle(): void {
   const visible = apiKeyInput.type === 'text';
   const label = visible ? '隐藏密钥' : '显示密钥';
@@ -763,108 +1022,237 @@ function updateApiKeyToggle(): void {
   apiKeyToggle.title = label;
 }
 
-function renderModels(): void {
-  modelsList.replaceChildren();
+function createPills(values: string[], emptyText: string): HTMLElement {
+  if (values.length === 0) {
+    const none = document.createElement('span');
+    none.className = 'model-table__none';
+    none.textContent = emptyText;
+    return none;
+  }
+  const group = document.createElement('span');
+  group.className = 'pill-group';
+  for (const value of values) {
+    const pill = document.createElement('span');
+    pill.className = 'pill';
+    pill.textContent = value;
+    group.appendChild(pill);
+  }
+  return group;
+}
+
+function deleteModalModel(name: string): void {
+  modalModels = modalModels.filter((entry) => entry.name !== name);
+  if (modalSelectedModel === name) {
+    if (modalModels.length > 0) {
+      const next = modalModels[0];
+      modalSelectedModel = next.name;
+      modalSelectedEffort = '';
+      modalSelectedContext = defaultContextFor(next);
+    } else {
+      modalSelectedModel = '';
+      modalSelectedEffort = '';
+      modalSelectedContext = '';
+    }
+  }
+  renderModelsTable();
+}
+
+function renderModelsTable(): void {
+  modelsTbody.replaceChildren();
   if (modalModels.length === 0) {
-    const empty = document.createElement('li');
-    empty.className = 'models-list__empty';
-    empty.textContent = '尚未添加模型';
-    modelsList.appendChild(empty);
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 4;
+    cell.className = 'model-table__empty';
+    cell.textContent = '尚未添加模型，点击右上角「添加模型」';
+    row.appendChild(cell);
+    modelsTbody.appendChild(row);
     return;
   }
-  for (const model of modalModels) {
-    const item = document.createElement('li');
-    item.className = 'models-list__item';
-    const name = document.createElement('span');
-    name.className = 'models-list__name';
-    name.textContent = model;
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'icon-btn';
-    removeBtn.setAttribute('aria-label', `删除模型 ${model}`);
-    removeBtn.title = `删除模型 ${model}`;
-    removeBtn.innerHTML = icon('x', 14);
-    removeBtn.addEventListener('click', () => {
-      modalModels = modalModels.filter((entry) => entry !== model);
-      if (modalSelectedModel === model) {
-        modalSelectedModel = modalModels.length > 0 ? modalModels[0] : '';
-      }
-      renderModels();
-      renderModelSelect();
+  for (const entry of modalModels) {
+    const row = document.createElement('tr');
+
+    const nameCell = document.createElement('td');
+    const nameChip = document.createElement('span');
+    nameChip.className = 'chip chip--mono';
+    nameChip.textContent = entry.name;
+    nameCell.appendChild(nameChip);
+
+    const effortCell = document.createElement('td');
+    effortCell.appendChild(createPills(entry.efforts, '无'));
+
+    const contextCell = document.createElement('td');
+    contextCell.appendChild(createPills(entry.context_windows, '无'));
+
+    const actionCell = document.createElement('td');
+    actionCell.className = 'model-table__actions';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'icon-btn';
+    editBtn.setAttribute('aria-label', `编辑模型 ${entry.name}`);
+    editBtn.title = `编辑模型 ${entry.name}`;
+    editBtn.innerHTML = icon('pencil', 14);
+    editBtn.addEventListener('click', () => {
+      openModelModal(entry.name);
     });
-    item.append(name, removeBtn);
-    modelsList.appendChild(item);
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'icon-btn icon-btn--danger';
+    deleteBtn.setAttribute('aria-label', `删除模型 ${entry.name}`);
+    deleteBtn.title = `删除模型 ${entry.name}`;
+    deleteBtn.innerHTML = icon('trash', 14);
+    deleteBtn.addEventListener('click', () => {
+      deleteModalModel(entry.name);
+    });
+    actionCell.append(editBtn, deleteBtn);
+
+    row.append(nameCell, effortCell, contextCell, actionCell);
+    modelsTbody.appendChild(row);
   }
 }
 
-function renderModelSelect(): void {
-  selectedModelSelect.replaceChildren();
-  for (const model of modalModels) {
-    const option = document.createElement('option');
-    option.value = model;
-    option.textContent = model;
-    selectedModelSelect.appendChild(option);
-  }
-  if (
-    modalSelectedModel.length > 0 &&
-    modalModels.includes(modalSelectedModel)
-  ) {
-    selectedModelSelect.value = modalSelectedModel;
-  } else {
-    modalSelectedModel = modalModels.length > 0 ? modalModels[0] : '';
-    selectedModelSelect.value = modalSelectedModel;
-  }
-}
-
-function renderEfforts(): void {
-  effortsGroup.replaceChildren();
-  for (const effort of ALL_EFFORTS) {
+function renderChipGroup(
+  container: HTMLElement,
+  options: readonly string[],
+  selected: Set<string>,
+): void {
+  container.replaceChildren();
+  for (const value of options) {
     const chip = document.createElement('label');
     chip.className = 'chip-check';
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.className = 'chip-check__input';
-    checkbox.value = effort;
-    checkbox.checked = modalSupportedEfforts.has(effort);
+    checkbox.value = value;
+    checkbox.checked = selected.has(value);
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) {
-        modalSupportedEfforts.add(effort);
+        selected.add(value);
       } else {
-        modalSupportedEfforts.delete(effort);
+        selected.delete(value);
       }
-      const current = selectedEffortSelect.value;
-      const nextValue = modalSupportedEfforts.has(current) ? current : '';
-      renderEffortSelect(nextValue);
     });
     const check = document.createElement('span');
     check.className = 'chip-check__check';
     check.innerHTML = icon('check', 10);
     const text = document.createElement('span');
-    text.textContent = effort;
+    text.textContent = value;
     chip.append(checkbox, check, text);
-    effortsGroup.appendChild(chip);
+    container.appendChild(chip);
   }
 }
 
-function renderEffortSelect(current: string): void {
-  selectedEffortSelect.replaceChildren();
-  const noneOption = document.createElement('option');
-  noneOption.value = '';
-  noneOption.textContent = '不设置';
-  selectedEffortSelect.appendChild(noneOption);
-  for (const effort of ALL_EFFORTS) {
-    if (modalSupportedEfforts.has(effort)) {
-      const option = document.createElement('option');
-      option.value = effort;
-      option.textContent = effort;
-      selectedEffortSelect.appendChild(option);
+function setAdvancedExpanded(expanded: boolean): void {
+  advancedPanel.hidden = !expanded;
+  advancedToggle.setAttribute('aria-expanded', String(expanded));
+}
+
+function resetModelForm(entry: ModelEntry | null): void {
+  editingModelName = entry?.name ?? null;
+  modelNameInput.value = entry?.name ?? '';
+  modelFormEfforts = new Set(entry?.efforts ?? []);
+  const contexts = entry?.context_windows ?? [DEFAULT_CONTEXT_WINDOW];
+  modelFormContexts = new Set(
+    contexts.length > 0 ? contexts : [DEFAULT_CONTEXT_WINDOW],
+  );
+  renderChipGroup(modelEffortsGroup, ALL_EFFORTS, modelFormEfforts);
+  renderChipGroup(modelContextGroup, CONTEXT_WINDOWS, modelFormContexts);
+  const isDefaultContext =
+    modelFormContexts.size === 1 && modelFormContexts.has(DEFAULT_CONTEXT_WINDOW);
+  setAdvancedExpanded(entry !== null && !isDefaultContext);
+  hideModelFormError();
+}
+
+function openModelModal(editName: string | null): void {
+  const entry =
+    editName === null
+      ? null
+      : (modalModels.find((item) => item.name === editName) ?? null);
+  modelModalTitle.textContent = entry === null ? '添加模型' : '编辑模型';
+  resetModelForm(entry);
+  modelModalOpener =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : addModelBtn;
+  modelModal.hidden = false;
+  modelNameInput.focus();
+}
+
+function closeModelModal(): void {
+  modelModal.hidden = true;
+  editingModelName = null;
+  hideModelFormError();
+  const opener = modelModalOpener ?? addModelBtn;
+  modelModalOpener = null;
+  if (!settingsModal.hidden) {
+    if (settingsModal.contains(opener)) {
+      opener.focus();
+    } else {
+      addModelBtn.focus();
     }
   }
-  if (current.length > 0 && modalSupportedEfforts.has(current)) {
-    selectedEffortSelect.value = current;
-  } else {
-    selectedEffortSelect.value = '';
+}
+
+function clearModelForm(): void {
+  resetModelForm(null);
+  modelNameInput.focus();
+}
+
+function saveModelForm(): void {
+  const name = modelNameInput.value.trim();
+  if (name.length === 0) {
+    showModelFormError('请输入模型代号（model-name）');
+    modelNameInput.focus();
+    return;
   }
+  const adding = editingModelName === null;
+  const original = editingModelName;
+  const duplicate = modalModels.some(
+    (entry) => entry.name === name && (adding || entry.name !== original),
+  );
+  if (duplicate) {
+    showModelFormError(`模型「${name}」已存在`);
+    modelNameInput.focus();
+    return;
+  }
+  const contexts = CONTEXT_WINDOWS.filter((item) => modelFormContexts.has(item));
+  const context_windows =
+    contexts.length > 0 ? [...contexts] : [DEFAULT_CONTEXT_WINDOW];
+  const efforts = ALL_EFFORTS.filter((item) => modelFormEfforts.has(item));
+  const entry: ModelEntry = {
+    name,
+    efforts: [...efforts],
+    context_windows,
+  };
+  if (adding) {
+    modalModels.push(entry);
+  } else {
+    const index = modalModels.findIndex((item) => item.name === original);
+    if (index >= 0) {
+      modalModels[index] = entry;
+    } else {
+      modalModels.push(entry);
+    }
+    if (modalSelectedModel === original) {
+      modalSelectedModel = name;
+    }
+  }
+  if (
+    modalSelectedModel.length === 0 ||
+    !modalModels.some((item) => item.name === modalSelectedModel)
+  ) {
+    modalSelectedModel = entry.name;
+  }
+  const selectedEntry =
+    modalModels.find((item) => item.name === modalSelectedModel) ?? entry;
+  if (!selectedEntry.efforts.includes(modalSelectedEffort)) {
+    modalSelectedEffort = '';
+  }
+  if (!selectedEntry.context_windows.includes(modalSelectedContext)) {
+    modalSelectedContext = defaultContextFor(selectedEntry);
+  }
+  renderModelsTable();
+  closeModelModal();
 }
 
 async function openSettings(): Promise<void> {
@@ -874,18 +1262,19 @@ async function openSettings(): Promise<void> {
   hideSettingsError();
   try {
     const settings = await invoke<Settings>('get_settings');
+    currentSettings = settings;
     baseUrlInput.value = settings.base_url;
     apiKeyInput.value = settings.api_key;
     apiKeyInput.type = 'password';
     updateApiKeyToggle();
-    modalModels = [...settings.models];
+    modalModels = settings.models.map(cloneModelEntry);
     modalSelectedModel = settings.selected_model;
-    modalSupportedEfforts = new Set(settings.supported_efforts);
-    modelInput.value = '';
-    renderModels();
-    renderModelSelect();
-    renderEfforts();
-    renderEffortSelect(settings.selected_effort);
+    modalSelectedEffort = settings.selected_effort;
+    modalSelectedContext = settings.selected_context_window;
+    renderModelsTable();
+    modelModal.hidden = true;
+    renderHomeControls();
+    updateGlobalStatus();
     settingsOpener =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -900,6 +1289,8 @@ async function openSettings(): Promise<void> {
 }
 
 function closeSettings(): void {
+  modelModal.hidden = true;
+  editingModelName = null;
   apiKeyInput.value = '';
   apiKeyInput.type = 'password';
   updateApiKeyToggle();
@@ -910,37 +1301,15 @@ function closeSettings(): void {
   opener.focus();
 }
 
-function addModel(): void {
-  const value = modelInput.value.trim();
-  if (value.length === 0) {
-    return;
-  }
-  if (!modalModels.includes(value)) {
-    modalModels.push(value);
-    if (modalSelectedModel.length === 0) {
-      modalSelectedModel = value;
-    }
-  }
-  modelInput.value = '';
-  renderModels();
-  renderModelSelect();
-}
-
 async function saveSettings(): Promise<void> {
   hideSettingsError();
-  if (modalModels.length === 0) {
-    showSettingsError('支持的模型列表不能为空');
-    return;
-  }
   const settings: Settings = {
     base_url: baseUrlInput.value.trim(),
     api_key: apiKeyInput.value,
-    models: [...modalModels],
-    selected_model: selectedModelSelect.value,
-    supported_efforts: ALL_EFFORTS.filter((effort) =>
-      modalSupportedEfforts.has(effort),
-    ),
-    selected_effort: selectedEffortSelect.value,
+    models: modalModels.map(cloneModelEntry),
+    selected_model: modalSelectedModel,
+    selected_effort: modalSelectedEffort,
+    selected_context_window: modalSelectedContext,
   };
   settingsSaveBtn.disabled = true;
   settingsSaveBtn.classList.add('is-loading');
@@ -952,6 +1321,11 @@ async function saveSettings(): Promise<void> {
     closeSettings();
     showToast('设置已保存', 'success');
     appendLog('[设置] 已保存');
+    try {
+      await refreshSettings();
+    } catch (error) {
+      appendLog(`[错误] 刷新设置失败：${errorMessage(error)}`);
+    }
   } catch (error) {
     showSettingsError(errorMessage(error));
   } finally {
@@ -968,6 +1342,7 @@ async function saveSettings(): Promise<void> {
 function wireEvents(): void {
   pathInput.addEventListener('input', () => {
     clearPathError();
+    clearRunOutcome();
   });
 
   browseFileBtn.addEventListener('click', () => {
@@ -980,6 +1355,7 @@ function wireEvents(): void {
         if (selected !== null) {
           pathInput.value = selected;
           clearPathError();
+          clearRunOutcome();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件对话框失败：${errorMessage(error)}`);
@@ -997,6 +1373,7 @@ function wireEvents(): void {
         if (selected !== null) {
           pathInput.value = selected;
           clearPathError();
+          clearRunOutcome();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件夹对话框失败：${errorMessage(error)}`);
@@ -1108,16 +1485,75 @@ function wireEvents(): void {
   });
 
   addModelBtn.addEventListener('click', () => {
-    addModel();
+    openModelModal(null);
   });
-  modelInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      addModel();
+
+  modelModal.addEventListener('click', (event) => {
+    if (event.target === modelModal) {
+      closeModelModal();
     }
   });
-  selectedModelSelect.addEventListener('change', () => {
-    modalSelectedModel = selectedModelSelect.value;
+  modelModal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeModelModal();
+      return;
+    }
+    if (modelModalCard !== null) {
+      trapFocus(modelModalCard, event);
+    }
+  });
+  modelModalCloseBtn.addEventListener('click', () => {
+    closeModelModal();
+  });
+  modelSaveBtn.addEventListener('click', () => {
+    saveModelForm();
+  });
+  modelClearBtn.addEventListener('click', () => {
+    clearModelForm();
+  });
+  modelNameInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveModelForm();
+    }
+  });
+  advancedToggle.addEventListener('click', () => {
+    const expanded = advancedToggle.getAttribute('aria-expanded') === 'true';
+    setAdvancedExpanded(!expanded);
+  });
+
+  homeModelSelect.addEventListener('change', () => {
+    if (currentSettings === null) {
+      return;
+    }
+    const entry = currentSettings.models.find(
+      (item) => item.name === homeModelSelect.value,
+    );
+    if (entry === undefined) {
+      return;
+    }
+    currentSettings.selected_model = entry.name;
+    currentSettings.selected_effort = '';
+    currentSettings.selected_context_window = defaultContextFor(entry);
+    renderHomeControls();
+    updateGlobalStatus();
+    persistSelection();
+  });
+  homeEffortSelect.addEventListener('change', () => {
+    if (currentSettings === null) {
+      return;
+    }
+    currentSettings.selected_effort = homeEffortSelect.value;
+    persistSelection();
+  });
+  homeContextSelect.addEventListener('change', () => {
+    if (currentSettings === null) {
+      return;
+    }
+    currentSettings.selected_context_window = homeContextSelect.value;
+    persistSelection();
   });
 }
 
@@ -1125,6 +1561,7 @@ async function init(): Promise<void> {
   mountIcons();
   initTheme();
   settingsCloseBtn.innerHTML = icon('x', 16);
+  modelModalCloseBtn.innerHTML = icon('x', 16);
   copyReportBtn.innerHTML = icon('copy', 16);
   logEmpty.hidden = false;
   setBadge('idle');
@@ -1133,6 +1570,14 @@ async function init(): Promise<void> {
   wireEvents();
   await setupListeners();
   setStatusLine('就绪');
+  updateGlobalStatus();
+  try {
+    await refreshSettings();
+  } catch (error) {
+    const message = errorMessage(error);
+    setStatusLine(`读取设置失败：${message}`);
+    appendLog(`[错误] 读取设置失败：${message}`);
+  }
 }
 
 void init().catch((error: unknown) => {

@@ -38,4 +38,4 @@
 | [TASK-012](TASK-012-tauri-desktop-app.md) | Tauri 2 桌面壳实现（界面、加密设置、CLI 拉起与事件流） | TASK-010、011 | Accepted |
 | [TASK-013](TASK-013-desktop-ui-redesign.md) | 桌面壳界面重设计（Quiet workspace 基线、报告渲染、深色模式、dev 预览桥） | TASK-012 | Accepted |
 | [TASK-014](TASK-014-backend-model-settings-context-window.md) | 后端：CLI 上下文窗口覆盖 + Rust 按模型设置数据模型/迁移/注入 | TASK-011、012 | Accepted |
-| [TASK-015](TASK-015-frontend-model-settings-status-bar.md) | 前端：按模型设置页、主页三级联动、底部状态栏与署名 | TASK-013、014 | In Progress |
+| [TASK-015](TASK-015-frontend-model-settings-status-bar.md) | 前端：按模型设置页、主页三级联动、底部状态栏与署名 | TASK-013、014 | Accepted |
