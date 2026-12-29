@@ -57,7 +57,8 @@
 | [TASK-030](TASK-030-release-foundation-license-readme-packaging.md) | 发布基础：PolyForm Noncommercial 许可 + README + PyInstaller sidecar 打包 + 构建脚本/build.md（ADR-0014，与 029 并行） | TASK-012 | Accepted |
 | [TASK-031](TASK-031-github-release-workflow.md) | GitHub release workflow（tag v* → windows NSIS → Releases，ADR-0014） | TASK-030 | Accepted |
 | [TASK-032](TASK-032-frontend-about-theme-buttons.md) | 前端：关于模态 + topbar 三按钮（主题文案/关于/设置，ADR-0014） | TASK-029-fix | Accepted |
-| [TASK-033](TASK-033-forensics-vlm-fallback.md) | 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级，ADR-0011） | TASK-028 | Pending |
+| [TASK-033](TASK-033-forensics-vlm-fallback.md) | 取证 VLM 兜底转录通道（k=3 自一致 + 跨通道校验，封顶 B 级，ADR-0011） | TASK-028、039 | In Progress |
+| [TASK-043](TASK-043-mapreduce-text-split-cost.md) | map-reduce 按批切分文本降本（040 成本事实，用户知情批准） | TASK-040-fix | Pending |
 | [TASK-034](TASK-034-desktop-forensics-ui.md) | 桌面壳取证 UI（启用开关、视觉配置、证据展示，ADR-0011） | TASK-032、033 | Pending |
 | [TASK-035](TASK-035-desktop-install-e2e-verification.md) | 装机实测：重建 NSIS（含 032）→ 静默安装 → 真实窗口全链路验证（用户授权装机） | TASK-030、031、032 | Accepted |
 | [TASK-036](TASK-036-build-script-robustness.md) | 构建脚本加固：UTF-8 BOM（PS 5.1 兼容）+ npm ci 占用防护（035 bug 2/3） | TASK-035 | Accepted |
