@@ -24,16 +24,19 @@ from paper_ethical_reviewer.env_overrides import (
     ocr_paddleocr_url_from_env,
 )
 from paper_ethical_reviewer.events import EventEmitter
-from paper_ethical_reviewer.extract.base import Extractor
+from paper_ethical_reviewer.extract.base import ExtractionError, Extractor
 from paper_ethical_reviewer.extract.cache import ExtractCache
 from paper_ethical_reviewer.extract.local import LocalTextExtractor
 from paper_ethical_reviewer.extract.mineru_api import MinerUApiExtractor
 from paper_ethical_reviewer.extract.paddleocr_api import PaddleOcrApiExtractor
 from paper_ethical_reviewer.extract.service import extract_pdf
+from paper_ethical_reviewer.forensics.cache import ForensicsCache
+from paper_ethical_reviewer.forensics.stage import run_forensics_stage
 from paper_ethical_reviewer.llm import (
     LlmClient,
     PaperDocument,
     ReviewEngine,
+    ReviewResult,
     prompt_sha256,
 )
 from paper_ethical_reviewer.report import write_report
@@ -236,6 +239,94 @@ def cloud_order(cfg: AppConfig) -> list[str]:
     return order
 
 
+def _run_forensics(
+    paper: PaperSpec,
+    *,
+    cfg: AppConfig,
+    output_dir: Path,
+    cache: ExtractCache,
+    forensics_cache: ForensicsCache | None,
+    markdown_by_file: Mapping[str, str],
+    backend_by_file: Mapping[str, str],
+    no_cache: bool,
+    review_result: ReviewResult,
+    run_meta: dict[str, Any],
+    emit: EventEmitter | None,
+    cancel_event: threading.Event | None,
+) -> None:
+    """在 LLM 审查后执行可选取证 stage 并合并结果（默认关闭不调用）。
+
+    主抽取走云端 OCR 的文档额外取本地文本层 Markdown 供双通道对表；
+    本地抽取失败时按单通道处理。取证 issues/limitations 原地合并进
+    审查结果，统计与复现包目录写入 run_meta。
+
+    Args:
+        paper: 论文规格。
+        cfg: 应用配置。
+        output_dir: 报告根目录。
+        cache: 抽取结果缓存。
+        forensics_cache: 取证重放结果缓存或 None。
+        markdown_by_file: 文件名到主抽取 Markdown 的映射。
+        backend_by_file: 文件名到实际抽取后端名的映射。
+        no_cache: 为 True 时忽略抽取缓存。
+        review_result: LLM 审查结构化结果（原地合并）。
+        run_meta: 运行元信息（原地写入 forensics 字段）。
+        emit: 事件发射器或 None。
+        cancel_event: 取消事件或 None。
+
+    Raises:
+        RunCancelled: 取消事件已置位。
+    """
+    _emit(emit, "forensics_started", paper_id=paper.paper_id)
+    local_markdown_by_file: dict[str, str] = {}
+    for doc in paper.documents:
+        filename = doc.path.name
+        if backend_by_file.get(filename) == "pypdfium2":
+            continue
+        try:
+            local_outcome = extract_pdf(
+                doc.path,
+                doc.sha256,
+                mode="local",
+                cache=cache,
+                local=LocalTextExtractor(),
+                no_cache=no_cache,
+            )
+        except ExtractionError:
+            continue
+        local_markdown_by_file[filename] = local_outcome.result.markdown
+    outcome = run_forensics_stage(
+        paper,
+        markdown_by_file=markdown_by_file,
+        cfg=cfg,
+        cache=forensics_cache,
+        local_markdown_by_file=local_markdown_by_file,
+        report_dir=output_dir / paper.paper_id,
+        emit=emit,
+        cancel_event=cancel_event,
+    )
+    review_result.issues.extend(outcome.issues)
+    review_result.limitations.extend(outcome.limitations)
+    run_meta["forensics"] = {
+        "candidates": outcome.candidate_count,
+        "matches": outcome.match_count,
+        "disclosed": outcome.disclosed_count,
+        "report_subdir": (
+            str(outcome.report_subdir)
+            if outcome.report_subdir is not None
+            else None
+        ),
+    }
+    _emit(
+        emit,
+        "forensics_finished",
+        paper_id=paper.paper_id,
+        candidates=outcome.candidate_count,
+        matches=outcome.match_count,
+        disclosed=outcome.disclosed_count,
+    )
+
+
 def review_paper(
     paper: PaperSpec,
     *,
@@ -249,8 +340,9 @@ def review_paper(
     ocr_mode: str | None = None,
     emit: EventEmitter | None = None,
     cancel_event: threading.Event | None = None,
+    forensics_cache: ForensicsCache | None = None,
 ) -> PaperOutcome:
-    """审查单篇论文：抽取各文档、调用 LLM、写出报告。
+    """审查单篇论文：抽取各文档、调用 LLM、可选取证、写出报告。
 
     Args:
         paper: 论文规格。
@@ -264,6 +356,7 @@ def review_paper(
         ocr_mode: 抽取模式覆盖；None 时使用配置值。
         emit: 事件发射器或 None。
         cancel_event: 取消事件或 None。
+        forensics_cache: 取证重放结果缓存；None 时取证不使用缓存。
 
     Returns:
         成功的 PaperOutcome。
@@ -284,6 +377,8 @@ def review_paper(
     )
     documents: list[PaperDocument] = []
     extraction_meta: list[dict[str, Any]] = []
+    markdown_by_file: dict[str, str] = {}
+    backend_by_file: dict[str, str] = {}
     for doc in paper.documents:
         _check_cancel(cancel_event)
         filename = doc.path.name
@@ -324,6 +419,8 @@ def review_paper(
                 markdown=result.markdown,
             )
         )
+        markdown_by_file[filename] = result.markdown
+        backend_by_file[filename] = outcome.backend
         _check_cancel(cancel_event)
     _emit(emit, "llm_started", model=cfg.llm.model)
     engine = ReviewEngine(
@@ -354,6 +451,21 @@ def review_paper(
         "duration_s": round(duration_s, 3),
         "extraction": extraction_meta,
     }
+    if cfg.forensics.enabled:
+        _run_forensics(
+            paper,
+            cfg=cfg,
+            output_dir=output_dir,
+            cache=cache,
+            forensics_cache=forensics_cache,
+            markdown_by_file=markdown_by_file,
+            backend_by_file=backend_by_file,
+            no_cache=no_cache,
+            review_result=review_result,
+            run_meta=run_meta,
+            emit=emit,
+            cancel_event=cancel_event,
+        )
     llm_raw = "\n\n".join(meta.raw_outputs)
     report_dir = write_report(
         output_dir,
@@ -427,6 +539,7 @@ def run_review(
     if cloud_extractors is None:
         cloud_extractors = build_cloud_extractors(cfg)
     cache = ExtractCache(cache_root)
+    forensics_cache = ForensicsCache(cache_root)
     _emit(
         emit,
         "run_started",
@@ -452,6 +565,7 @@ def run_review(
                     ocr_mode=ocr_mode,
                     emit=emit,
                     cancel_event=cancel_event,
+                    forensics_cache=forensics_cache,
                 )
             except RunCancelled:
                 raise
