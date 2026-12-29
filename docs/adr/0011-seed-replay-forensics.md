@@ -82,10 +82,10 @@
 - **TASK-025**：PDF 数值提取（文本层表格双通道对表 + 矢量层 spike/实现，pypdfium2 API 验证，备选 pdfminer.six/pypdf）。
 - **TASK-027**：取证配置与发现接入——ForensicsConfig（enabled/seed_budget/time_budget/vision）+ CLI `--forensics` + `config set forensics.*` + env_overrides `PAPER_REVIEW_FORENSICS_*` + discover 扩展发现 SI 数据文件（xlsx/csv/txt，role=si，不破坏 PDF 主流程）。
 - **TASK-028**：取证 pipeline stage 编排——acquire（SI+PDF 表+矢量）→ 沙箱重放 → 分级 → 合并 issues（category=rng_seed_replay，复用 evidence_grade）+ 披露检测（正则先行，LLM 问答可后续）+ 报告复现包（replay.py+compare.csv）+ **更新 TASK-023 PDF-only 提示**（区分主审查仍需 PDF 与可选取证可直读 xlsx/csv/txt SI，用户 2026-12-29 指出）。默认关闭。
-- **TASK-030**：视觉端点配置 + VLM 兜底转录通道（k=3 自一致 + 跨通道，封顶 B 级）。
-- **TASK-031**：桌面壳 UI（启用开关、视觉配置、证据展示）+ 证书扩展（可选）。
+- **TASK-033**：视觉端点配置 + VLM 兜底转录通道（k=3 自一致 + 跨通道，封顶 B 级）。
+- **TASK-034**：桌面壳 UI（启用开关、视觉配置、证据展示）+ 证书扩展（可选）。
 
-> 注：TASK-023（教程网址 + PDF-only 提示）、026（提示板块 + 按钮门控，ADR-0012）、029（工作进度紧凑 + 指标移入提示固定高度滚动，ADR-0013）为插入的非取证前端卡；提取拆 024（SI）/025（PDF，矢量 spike 已证可行）；集成拆 027（配置与发现）/028（stage 编排）；取证后续卡号 028、030–031。
+> 注：TASK-023（教程网址 + PDF-only 提示）、026（提示板块 + 按钮门控，ADR-0012）、029（工作进度紧凑 + 指标移入提示固定高度滚动，ADR-0013）为插入的非取证前端卡；提取拆 024（SI）/025（PDF，矢量 spike 已证可行）；集成拆 027（配置与发现）/028（stage 编排）。**030–032 让位给发布工程与关于页（ADR-0014：030 许可/README/打包、031 release workflow、032 关于页+主题按钮）**，取证后续卡顺延为 033（VLM）/034（桌面 UI）。
 
 ## 备选方案
 
@@ -101,5 +101,5 @@
 
 - 新增 numpy/openpyxl 依赖与可选 stage；schema 复用 evidence_grade，新增 category 与复现包；视觉端点配置可选。
 - 默认关闭，对现有审查流程零影响；多卡串行，科学核心（021）先于工程隔离（022）验证。
-- 风险：矢量层 pypdfium2 API 不确定（023 spike 验证）；视觉模型推荐未在本产品实测（025）；阈值安全边际依赖扫描规模，单篇取保守阈值。
+- 风险：矢量层 pypdfium2 API 已由 025 spike 验证可行（原生 FPDFPath_* 接口）；视觉模型推荐未在本产品实测（033）；阈值安全边际依赖扫描规模，单篇取保守阈值。
 - 测试遵循 tests/README：合成 fixture、mock HTTP、无付费 API。
