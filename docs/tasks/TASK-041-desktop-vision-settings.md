@@ -1,6 +1,6 @@
 # TASK-041: 桌面壳视觉审查设置（开关/DPI + 注入 + 教程文案）
 
-- 状态：Pending（待 TASK-040-fix 验收后派发）
+- 状态：In Progress
 - 依赖：TASK-040/040-fix（多模态 CLI 侧完整）；ADR-0008/0018 设置模式先例
 - 设计依据：`docs/adr/0015-multimodal-main-review.md` §3（权威）；ADR-0012 修订（门控）/0013（提示卡）成果不得回归
 - 工作目录：`E:\paper-ethical-reviewer`

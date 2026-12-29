@@ -1060,14 +1060,30 @@ def test_vision_enabled_batches_over_max_images_with_map_reduce(
     assert len(chunk_bodies) == 2
     assert len(merge_bodies) == 1
     sizes: list[int] = []
-    for body in chunk_bodies:
+    for index, body in enumerate(chunk_bodies, start=1):
         content = body["messages"][1]["content"]
         assert isinstance(content, list)
         sizes.append(
             sum(1 for part in content if part.get("type") == "image_url")
         )
+        text = "".join(
+            part["text"] for part in content if part.get("type") == "text"
+        )
+        assert "## 批次上下文" in text
+        assert f"属第 {index}/2 批" in text
+        assert "共 9 页" in text
+        assert "其余页由其他批次覆盖" in text
+        assert "本批 limitations 只写本批材料/能力边界" in text
     assert sizes == [8, 1]
-    assert isinstance(merge_bodies[0]["messages"][1]["content"], str)
+    merge_content = merge_bodies[0]["messages"][1]["content"]
+    assert isinstance(merge_content, str)
+    assert "## 分批覆盖信息" in merge_content
+    assert "paper.pdf：第 1–9 页（该文档共 9 页，已覆盖全部页面）" in (
+        merge_content
+    )
+    assert "上述页集并集已覆盖全部文档的所有页面（全篇覆盖）。" in (
+        merge_content
+    )
     report_dir = summary.outcomes[0].report_dir
     assert report_dir is not None
     data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
@@ -1295,3 +1311,79 @@ def test_vision_disabled_rejection_fails_without_text_fallback(
     )
     assert summary.ok_count == 0
     assert len(bodies) == 1
+
+
+def test_text_map_reduce_injects_batch_context_and_merge_union(
+    tmp_path: Path,
+) -> None:
+    """文本-only map-reduce 同样注入批上下文与 merge 页集并集。"""
+    from paper_ethical_reviewer.llm.review import MERGE_SYSTEM_PROMPT
+
+    pdf_path = tmp_path / "paper.pdf"
+    specs = []
+    for page_no in range(1, 9):
+        ops = tuple(
+            _factory.TextOp(
+                72,
+                760 - line * 14,
+                f"Page {page_no} line {line} " + "content " * 6 + "end.",
+            )
+            for line in range(10)
+        )
+        specs.append(_factory.PageSpec(ops=ops))
+    _write_pdf(pdf_path, _factory.build_pdf(specs))
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["messages"][0]["content"] == MERGE_SYSTEM_PROMPT:
+            merge_bodies.append(body)
+            return _chat_response(_REVIEW_CONTENT)
+        chunk_bodies.append(body)
+        return _chat_response(
+            json.dumps(
+                {
+                    "verdict": {"risk_level": "low", "summary": "部分"},
+                    "issues": [],
+                    "limitations": [],
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    client, _requests = _make_client(handler)
+    cfg = _cfg(vision_enabled=False)
+    cfg.llm.context_window = 5250
+    summary = run_review(
+        [pdf_path],
+        cfg=cfg,
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=client,
+        cloud_extractors={},
+    )
+    assert summary.ok_count == 1
+    assert len(chunk_bodies) >= 2
+    assert len(merge_bodies) == 1
+    for index, body in enumerate(chunk_bodies, start=1):
+        text = body["messages"][1]["content"]
+        assert isinstance(text, str)
+        assert "## 批次上下文" in text
+        assert f"属第 {index}/{len(chunk_bodies)} 批" in text
+        assert "共 8 页" in text
+        assert "其余页由其他批次覆盖" in text
+        assert "合并阶段将汇总全篇" in text
+    merge_content = merge_bodies[0]["messages"][1]["content"]
+    assert isinstance(merge_content, str)
+    assert "## 分批覆盖信息" in merge_content
+    assert "paper.pdf：第 1–8 页（该文档共 8 页，已覆盖全部页面）" in (
+        merge_content
+    )
+    assert "不得原样保留" in merge_content
+    assert "跨部分一致性受限" in merge_content
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["run"]["mode"] == "map-reduce"

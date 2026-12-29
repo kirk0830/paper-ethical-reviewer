@@ -254,3 +254,78 @@ def test_build_messages_mixed_documents_with_and_without_images() -> None:
     joined = "".join(part["text"] for part in content if part["type"] == "text")
     assert joined.index("主文") < joined.index("补充材料")
     assert sum(1 for part in content if part["type"] == "image_url") == 1
+
+
+def test_build_messages_injects_batch_context_text_path() -> None:
+    """纯文本路径注入批次上下文且位置在审查标准之后、论文文本之前。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n正文",
+    )
+    messages = build_messages(
+        "标准",
+        [doc],
+        batch_context="## 批次上下文\n本批审查 main.pdf 第 1 页",
+    )
+    user = messages[1]["content"]
+    assert isinstance(user, str)
+    assert user.startswith("## 审查标准\n标准\n\n## 批次上下文")
+    assert user.index("## 批次上下文") < user.index("## 论文文本")
+    assert "本批审查 main.pdf 第 1 页" in user
+
+
+def test_build_messages_injects_batch_context_vision_path() -> None:
+    """视觉路径首个文本部分注入批次上下文。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n正文",
+        images=(_page_image(1),),
+    )
+    messages = build_messages(
+        "标准",
+        [doc],
+        batch_context="## 批次上下文\n本批审查 main.pdf 第 1 页",
+    )
+    content = messages[1]["content"]
+    assert isinstance(content, list)
+    first = content[0]
+    assert first["type"] == "text"
+    assert "## 批次上下文" in first["text"]
+    assert first["text"].index("## 批次上下文") < first["text"].index(
+        "## 论文文本"
+    )
+    assert any(part["type"] == "image_url" for part in content)
+
+
+def test_build_messages_batch_output_reminder_only_for_batches() -> None:
+    """批次提示末尾附加顶层 JSON 结构提醒；单次调用不附加。"""
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n正文",
+    )
+    batched = build_messages("标准", [doc], batch_context="## 批次上下文")
+    batched_user = batched[1]["content"]
+    assert isinstance(batched_user, str)
+    assert "不得嵌套在 verdict 内。结构示例：" in batched_user
+    assert batched_user.rstrip().endswith('"limitations": [...]}')
+    assert "## 输出提醒" in batched_user
+    single = build_messages("标准", [doc])
+    assert "## 输出提醒" not in single[1]["content"]
+    vision_doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n正文",
+        images=(_page_image(1),),
+    )
+    vision_batched = build_messages(
+        "标准",
+        [vision_doc],
+        batch_context="## 批次上下文",
+    )
+    parts = vision_batched[1]["content"]
+    assert isinstance(parts, list)
+    assert parts[-1]["type"] == "text"
+    assert "## 输出提醒" in parts[-1]["text"]

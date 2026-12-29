@@ -1,6 +1,6 @@
 # TASK-040-fix: map-reduce 批间视角伪影——合并报告不得声称「未提供全文/仅部分页面」
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-040（已验收）；缺陷见其验收记录
 - 设计依据：ADR-0015 §2（map-reduce）；TASK-040 冒烟报告 limitations 第 7 条伪影
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -32,3 +32,7 @@ ruff/fmt/pytest 全绿；两路径批次上下文与 merge 调和在位；廉价
 ## 交付报告（≤250 字）
 
 改动行、命令数字、真实验证 limitations 摘录（修复前后对比）、假设与待决。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted）**。组长独立复跑：ruff ✓、pytest **724 passed**（716+8 零回归）✓；git 仅 prompt.py/review.py + tests 3 文件 ✓；config [vision] max_images_per_request **已恢复 8** ✓。**diff 审阅**：SYSTEM_PROMPT 批级 limitations 纪律、build_messages batch_context 参数、BatchScope/页锚点提取、merge 页集并集全篇调和、_BATCH_OUTPUT_REMINDER 顶层 schema 提醒（防嵌套，真实失败驱动的加固）——分批/缓存/渲染语义零改动 ✓。**组长独立审阅真实验证报告**（reports/task040fix/two_page_synth_19160d7c）：limitations 7 条，「仅部分页面/未提供全文/仅分别提供」**0 命中** ✓；全篇视角正确（「审查基于全文文本与页面渲染图像」「全文（第1–2页）已包含…」）✓；诚实边界保留（无像素级工具/无代码执行/无外检）✓；额外亮点：跨模态核出文本层标题「S nthetic」缺字 vs 图像「Synthetic」正确归因抽取扰动未列 issue ✓。**预算偏差如实记录**：卡限 ≤2 次真实调用，子代理因 429 限流与模型偶发嵌套 JSON 多次试跑（5 调用完成 2 批×修复），超出部分为重试性质；schema 提醒加固为验证必需最小改动，采信。提交：<hash 待回填>。

@@ -308,6 +308,8 @@ def test_single_parse_failure_repairs_and_succeeds() -> None:
     assert "上面的输出无法解析为合法 JSON" in repair_text
     assert "原因：" in repair_text
     assert "请只输出符合要求的 JSON 对象。" in repair_text
+    assert "顶层必须包含 verdict、issues、limitations" in repair_text
+    assert "不得嵌套在 verdict 内" in repair_text
 
 
 def test_parse_review_json_rejects_nested_issues_limitations() -> None:
@@ -405,7 +407,10 @@ def test_map_reduce_success() -> None:
     assert len(result.issues) == 2
     assert len(chunk_bodies) == 2
     assert len(merge_bodies) == 1
-    merge_payload = json.loads(merge_bodies[0]["messages"][1]["content"])
+    merge_user = merge_bodies[0]["messages"][1]["content"]
+    assert "## 分批覆盖信息" in merge_user
+    assert "## 各部分审查结果" in merge_user
+    merge_payload = json.loads(merge_user.split("## 各部分审查结果\n", 1)[1])
     assert isinstance(merge_payload, list)
     assert len(merge_payload) == 2
     assert merge_payload[0]["verdict"]["summary"] == "部分一"
@@ -527,6 +532,177 @@ def test_merge_prompt_mentions_new_fields() -> None:
     assert '"evidence_grade"' in MERGE_SYSTEM_PROMPT
     assert "A > B > C > D" in MERGE_SYSTEM_PROMPT
     assert '"limitations"' in MERGE_SYSTEM_PROMPT
+    assert "分批覆盖信息" in MERGE_SYSTEM_PROMPT
+    assert "全篇视角" in MERGE_SYSTEM_PROMPT
+    assert "不得保留" in MERGE_SYSTEM_PROMPT
+
+
+def _merge_payload(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """从合并请求 user 内容中提取各部分结果 JSON 数组。
+
+    Args:
+        body: 请求体字典。
+
+    Returns:
+        各部分结果字典列表。
+    """
+    user = body["messages"][1]["content"]
+    marker = "## 各部分审查结果\n"
+    return json.loads(user.split(marker, 1)[1])
+
+
+def _chunk_user_text(body: dict[str, Any]) -> str:
+    """拼接批次请求 user 内容中的全部文本部分。
+
+    Args:
+        body: 请求体字典。
+
+    Returns:
+        合并后的文本。
+    """
+    content = body["messages"][1]["content"]
+    if isinstance(content, str):
+        return content
+    return "".join(
+        part["text"] for part in content if part.get("type") == "text"
+    )
+
+
+def test_map_reduce_text_path_injects_batch_context_and_merge_union() -> None:
+    """文本 map-reduce：批提示含页集/总页数/其余批声明，merge 含并集。"""
+    markdown = "".join(
+        f"<!-- page: {n} -->\n# 第{n}页\n" + "丙" * 400 + "\n"
+        for n in range(1, 5)
+    )
+    doc = PaperDocument(role="main", filename="main.pdf", markdown=markdown)
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(_result_json(risk="low", summary="合并"))
+        chunk_bodies.append(body)
+        return _response(_result_json(risk="low", summary="部分"))
+
+    engine = _make_engine(
+        handler,
+        context_window=_CONTEXT_WINDOW,
+        output_reserve_tokens=_OUTPUT_RESERVE,
+    )
+    engine.review(_PROMPT, [doc])
+    assert len(chunk_bodies) >= 2
+    for index, body in enumerate(chunk_bodies, start=1):
+        text = _chunk_user_text(body)
+        assert "## 批次上下文" in text
+        assert f"属第 {index}/{len(chunk_bodies)} 批" in text
+        assert "共 4 页" in text
+        assert "其余页由其他批次覆盖" in text
+        assert "合并阶段将汇总全篇" in text
+        assert "本批 limitations 只写本批材料/能力边界" in text
+        assert "不得声称" in text
+        assert "全文未提供" in text
+    merge_user = merge_bodies[0]["messages"][1]["content"]
+    assert "## 分批覆盖信息" in merge_user
+    assert "本次审查共" in merge_user
+    assert "页集并集" in merge_user
+    assert "已覆盖全部文档的所有页面（全篇覆盖）" in merge_user
+    assert "不得原样保留" in merge_user
+    assert "跨部分一致性受限" in merge_user
+    assert "必须如实保留" in merge_user
+    assert len(_merge_payload(merge_bodies[0])) == len(chunk_bodies)
+
+
+def test_map_reduce_vision_path_injects_batch_context_and_merge_union() -> None:
+    """Vision map-reduce：每批含页集上下文，merge 含并集与全篇覆盖声明。"""
+    chunk_bodies: list[dict[str, Any]] = []
+    merge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_bodies.append(body)
+            return _response(_result_json(risk="low", summary="合并"))
+        chunk_bodies.append(body)
+        return _response(_result_json(risk="low", summary="部分"))
+
+    client = LlmClient(
+        _BASE_URL,
+        _API_KEY,
+        "test-model",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda seconds: None,
+    )
+    engine = ReviewEngine(client, max_images_per_request=1)
+    result, meta = engine.review(_PROMPT, [_paged_doc(2)])
+    assert result.verdict.summary == "合并"
+    assert meta.mode == "map-reduce"
+    assert len(chunk_bodies) == 2
+    first = _chunk_user_text(chunk_bodies[0])
+    second = _chunk_user_text(chunk_bodies[1])
+    assert "第 1 页" in first
+    assert "共 2 页" in first
+    assert "其余页由其他批次覆盖" in first
+    assert "本批 limitations 只写本批材料/能力边界" in first
+    assert "第 2 页" in second
+    assert "共 2 页" in second
+    merge_user = merge_bodies[0]["messages"][1]["content"]
+    assert "main.pdf：第 1–2 页（该文档共 2 页，已覆盖全部页面）" in (
+        merge_user
+    )
+    assert "全篇覆盖" in merge_user
+    assert len(_merge_payload(merge_bodies[0])) == 2
+
+
+def test_batch_context_marks_uncovered_pages() -> None:
+    """部分页未覆盖时 merge 提示不声明全篇覆盖。"""
+    from paper_ethical_reviewer.llm.review import (
+        BatchScope,
+        _batch_context_text,
+        _merge_context_text,
+    )
+
+    scope = BatchScope(
+        index=1,
+        total=2,
+        filename="main.pdf",
+        pages=(1, 2, 3),
+        document_pages=(1, 2, 3, 4),
+    )
+    batch_text = _batch_context_text(scope)
+    assert "第 1–3 页" in batch_text
+    assert "main.pdf 共 4 页" in batch_text
+    assert "其余页由其他批次覆盖" in batch_text
+    context = _merge_context_text(
+        [scope],
+        {"main.pdf": (1, 2, 3, 4)},
+    )
+    assert "未覆盖全部页面" in context
+    assert "页集并集未确认覆盖全部页面" in context
+    assert "全篇覆盖）" not in context
+
+
+def test_merge_context_reconciles_and_lists_union() -> None:
+    """并集覆盖全部页面时 merge 提示明确调和单批局部视角 limitations。"""
+    from paper_ethical_reviewer.llm.review import (
+        BatchScope,
+        _merge_context_text,
+    )
+
+    scopes = [
+        BatchScope(1, 3, "main.pdf", (1, 2), (1, 2, 3)),
+        BatchScope(2, 3, "main.pdf", (3,), (1, 2, 3)),
+    ]
+    context = _merge_context_text(scopes, {"main.pdf": (1, 2, 3)})
+    assert "本次审查共 2 个批次" in context
+    assert "- 第 1 批（main.pdf）：第 1–2 页" in context
+    assert "- 第 2 批（main.pdf）：第 3 页" in context
+    assert "main.pdf：第 1–3 页（该文档共 3 页，已覆盖全部页面）" in (context)
+    assert "上述页集并集已覆盖全部文档的所有页面（全篇覆盖）。" in context
+    assert "不得原样保留" in context
+    assert "跨部分一致性受限" in context
+    assert "必须如实保留" in context
 
 
 def test_map_reduce_chunks_cover_all_page_anchors() -> None:

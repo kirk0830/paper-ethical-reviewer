@@ -40,7 +40,8 @@ SYSTEM_PROMPT = (
     'evidence.document 写文档文件名（如 "main.pdf"）；不得编造不存在的位置'
     "或引文。\n"
     "5. limitations 列出因材料或工具限制未能执行的检查与原因，"
-    "无则输出 []。\n"
+    "无则输出 []；当用户消息给出批次上下文时，limitations 只写本批"
+    "材料/能力边界，不得声称全文未提供或跨页缺失。\n"
     "6. 审查标准以用户消息中的“审查标准”一节为准。"
 )
 
@@ -209,9 +210,21 @@ def _document_parts(doc: PaperDocument) -> list[dict[str, Any]]:
     return parts
 
 
+_BATCH_OUTPUT_REMINDER = (
+    "\n\n## 输出提醒\n"
+    "只输出一个 JSON 对象：顶层必须包含 verdict、issues、limitations "
+    "三个字段；verdict 仅含 risk_level 与 summary，"
+    "issues 与 limitations 不得嵌套在 verdict 内。"
+    '结构示例：{"verdict": {"risk_level": "none", "summary": "..."}, '
+    '"issues": [], "limitations": [...]}'
+)
+
+
 def build_messages(
     prompt: str,
     documents: Sequence[PaperDocument],
+    *,
+    batch_context: str | None = None,
 ) -> list[dict[str, Any]]:
     """拼装 system 与 user 消息。
 
@@ -221,10 +234,14 @@ def build_messages(
     Args:
         prompt: 审查标准文本。
         documents: 论文文档序列，按传入顺序拼接。
+        batch_context: 可选的批次上下文说明（map-reduce 分批时注入），
+            置于审查标准之后、论文文本之前。
 
     Returns:
         含 system 与 user 两条消息的列表。
     """
+    context = f"\n\n{batch_context.strip()}" if batch_context else ""
+    tail = _BATCH_OUTPUT_REMINDER if batch_context else ""
     if not any(doc.images for doc in documents):
         blocks = [
             f"<<<DOC role={doc.role} file={doc.filename}>>>\n"
@@ -232,8 +249,10 @@ def build_messages(
             "<<<END DOC>>>"
             for doc in documents
         ]
-        user_content = f"## 审查标准\n{prompt}\n\n## 论文文本\n" + "\n\n".join(
-            blocks
+        user_content = (
+            f"## 审查标准\n{prompt}{context}\n\n## 论文文本\n"
+            + "\n\n".join(blocks)
+            + tail
         )
         return [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -242,13 +261,15 @@ def build_messages(
     parts: list[dict[str, Any]] = [
         {
             "type": "text",
-            "text": f"## 审查标准\n{prompt}\n\n## 论文文本\n",
+            "text": f"## 审查标准\n{prompt}{context}\n\n## 论文文本\n",
         }
     ]
     for index, doc in enumerate(documents):
         if index > 0:
             parts.append({"type": "text", "text": "\n\n"})
         parts.extend(_document_parts(doc))
+    if tail:
+        parts.append({"type": "text", "text": tail})
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": parts},

@@ -25,7 +25,11 @@ from paper_ethical_reviewer.llm.schema import (
 
 _REPAIR_USER_TEMPLATE = (
     "上面的输出无法解析为合法 JSON（原因：{reason}）。"
-    "请只输出符合要求的 JSON 对象。"
+    "请只输出符合要求的 JSON 对象。顶层必须包含 verdict、issues、"
+    "limitations 三个字段；verdict 仅含 risk_level 与 summary，"
+    "issues 与 limitations 不得嵌套在 verdict 内。"
+    '结构示例：{{"verdict": {{"risk_level": "none", "summary": "..."}}, '
+    '"issues": [], "limitations": [...]}}'
 )
 _CHAR_OVERLAP = 200
 _BUDGET_MARGIN = 256
@@ -49,7 +53,11 @@ MERGE_SYSTEM_PROMPT = (
     "2. 重复问题只保留一条，保留其中最严重的 severity（critical > major "
     "> minor），evidence_grade 取更强等级（A > B > C > D）。\n"
     "3. 不得丢弃任何有效问题；每条问题保留其 evidence_grade。\n"
-    "4. limitations 取各部分并集去重（保持出现顺序），不得丢弃。\n"
+    "4. limitations 取各部分并集去重（保持出现顺序），不得丢弃；须结合"
+    "用户消息开头的分批覆盖信息以全篇视角调和：若各批页集并集已覆盖"
+    "全部页面，不得保留「仅部分页面」「未提供全文」「无法全文一致性"
+    "核查」等单批局部视角表述；仅当并集未覆盖全页或跨批结果确有不一致"
+    "时，才可写「跨部分一致性受限」；真实材料与能力边界须如实保留。\n"
     "5. 重新计算 verdict.risk_level（取各部分最高）与 verdict.summary"
     "（中文总体结论）。\n"
     "6. 只输出一个 JSON 对象，不得输出 JSON 以外的文字或代码块围栏，"
@@ -517,6 +525,204 @@ def _vision_chunks(
     return batches
 
 
+@dataclass(frozen=True)
+class BatchScope:
+    """单个 map 批次的覆盖元数据。
+
+    Attributes:
+        index: 批次序号（从 1 开始）。
+        total: 总批次数。
+        filename: 本批所属文档文件名。
+        pages: 本批覆盖的页码集合（可能为空表示未含页码锚点）。
+        document_pages: 该文档的总页码集合（未知时为空元组）。
+    """
+
+    index: int
+    total: int
+    filename: str
+    pages: tuple[int, ...]
+    document_pages: tuple[int, ...]
+
+
+def _page_anchors(markdown: str) -> tuple[int, ...]:
+    """提取 Markdown 中的页码锚点集合。
+
+    Args:
+        markdown: 含 ``<!-- page: N -->`` 锚点的 Markdown。
+
+    Returns:
+        升序去重的页码元组。
+    """
+    pages = {page for page, _ in _split_pages(markdown) if page is not None}
+    return tuple(sorted(pages))
+
+
+def _document_page_map(
+    documents: Sequence[PaperDocument],
+) -> dict[str, tuple[int, ...]]:
+    """计算每份原始文档的总页码集合（文本锚点 ∪ 图像页码）。
+
+    Args:
+        documents: 原始文档序列。
+
+    Returns:
+        文件名到升序页码元组的映射。
+    """
+    result: dict[str, set[int]] = {}
+    for doc in documents:
+        pages = result.setdefault(doc.filename, set())
+        pages.update(_page_anchors(doc.markdown))
+        pages.update(image.page_no for image in doc.images)
+    return {name: tuple(sorted(pages)) for name, pages in result.items()}
+
+
+def _chunk_pages(chunk: PaperDocument) -> tuple[int, ...]:
+    """返回单个批次文档覆盖的页码集合。
+
+    Args:
+        chunk: 批次文档。
+
+    Returns:
+        升序去重的页码元组；未含锚点与图像时为空。
+    """
+    pages = set(_page_anchors(chunk.markdown))
+    pages.update(image.page_no for image in chunk.images)
+    return tuple(sorted(pages))
+
+
+def _format_page_ranges(pages: Sequence[int]) -> str:
+    """把页码集合格式化为连续区间文本（如 ``1–8、10``）。
+
+    Args:
+        pages: 页码序列。
+
+    Returns:
+        格式化后的页码文本；空序列返回空字符串。
+    """
+    unique = sorted(set(pages))
+    if not unique:
+        return ""
+    ranges: list[str] = []
+    start = previous = unique[0]
+    for page in unique[1:]:
+        if page == previous + 1:
+            previous = page
+            continue
+        ranges.append(
+            str(start) if start == previous else f"{start}–{previous}"
+        )
+        start = previous = page
+    ranges.append(str(start) if start == previous else f"{start}–{previous}")
+    return "、".join(ranges)
+
+
+def _batch_context_text(scope: BatchScope) -> str:
+    """构造 map 批次的上下文说明文本。
+
+    Args:
+        scope: 批次覆盖元数据。
+
+    Returns:
+        注入批提示的上下文文本。
+    """
+    if scope.pages:
+        pages_desc = f"第 {_format_page_ranges(scope.pages)} 页"
+    else:
+        pages_desc = "文本分段（未含页码锚点）"
+    if scope.document_pages:
+        total_desc = f"（{scope.filename} 共 {len(scope.document_pages)} 页）"
+    else:
+        total_desc = f"（{scope.filename} 页数未知）"
+    return "\n".join(
+        [
+            "## 批次上下文",
+            f"本批审查 {scope.filename} {pages_desc}{total_desc}，"
+            f"属第 {scope.index}/{scope.total} 批；其余页由其他批次覆盖，"
+            "合并阶段将汇总全篇并统一给出全篇 limitations。",
+            "本批 limitations 只写本批材料/能力边界（如无像素级算法取证"
+            "工具、无 Excel/Source Data、无法运行代码等），不得声称"
+            "「全文未提供」「仅提供部分页面」「跨页缺失」「无法全文一致性"
+            "核查」等；跨页一致性核查由合并阶段以全篇视角表述。",
+            "输出须严格遵循 system 消息的固定 JSON 结构：顶层包含 verdict、"
+            "issues、limitations；verdict 仅含 risk_level 与 summary。",
+        ]
+    )
+
+
+def _merge_context_text(
+    scopes: Sequence[BatchScope],
+    document_pages: dict[str, tuple[int, ...]],
+) -> str:
+    """构造 merge 提示中的分批覆盖与调和说明。
+
+    Args:
+        scopes: 各批次覆盖元数据。
+        document_pages: 各原始文档的总页码集合。
+
+    Returns:
+        合并提示前缀文本。
+    """
+    lines = [
+        "## 分批覆盖信息（合并前必读）",
+        f"本次审查共 {len(scopes)} 个批次：",
+    ]
+    union: dict[str, set[int]] = {}
+    for scope in scopes:
+        union.setdefault(scope.filename, set()).update(scope.pages)
+        if scope.pages:
+            batch_pages = f"第 {_format_page_ranges(scope.pages)} 页"
+        else:
+            batch_pages = "页集未知"
+        lines.append(
+            f"- 第 {scope.index} 批（{scope.filename}）：{batch_pages}"
+        )
+    lines.append("按文档合并后的页集并集：")
+    all_covered = bool(document_pages)
+    any_known = False
+    for filename, doc_pages in document_pages.items():
+        union_pages = tuple(sorted(union.get(filename, set())))
+        if not doc_pages:
+            desc = (
+                f"第 {_format_page_ranges(union_pages)} 页"
+                if union_pages
+                else "页集未知"
+            )
+            lines.append(f"- {filename}：{desc}（该文档总页数未知）")
+            continue
+        any_known = True
+        covered = set(union_pages) >= set(doc_pages)
+        if not covered:
+            all_covered = False
+        desc = (
+            f"第 {_format_page_ranges(union_pages)} 页"
+            if union_pages
+            else "无页集信息"
+        )
+        status = "已覆盖全部页面" if covered else "未覆盖全部页面"
+        lines.append(
+            f"- {filename}：{desc}（该文档共 {len(doc_pages)} 页，{status}）"
+        )
+    if all_covered and any_known:
+        coverage = "上述页集并集已覆盖全部文档的所有页面（全篇覆盖）。"
+    else:
+        coverage = "页集并集未确认覆盖全部页面。"
+    lines.append(coverage)
+    lines.extend(
+        [
+            "## 调和要求",
+            "1. 最终 limitations 须以全篇视角调和与去重：若某批 limitations "
+            "声称「仅部分页面」「未提供全文」「无法全文一致性核查」等仅由"
+            "分批造成的单批局部视角表述，且上述并集已覆盖全部页面，则不得"
+            "原样保留，应删除或改写为全篇视角表述。",
+            "2. 仅当并集未覆盖全部页面，或跨批审查结果确有不一致时，才可写"
+            "「跨部分一致性受限」并说明具体范围。",
+            "3. 真实材料与能力边界（如无像素级算法取证工具、无 Excel/"
+            "Source Data、无法运行代码、无法联网等）必须如实保留。",
+        ]
+    )
+    return "\n".join(lines)
+
+
 class ReviewEngine:
     """按上下文预算自动选择单次或 map-reduce 的审查编排器。"""
 
@@ -607,6 +813,8 @@ class ReviewEngine:
         prompt: str,
         documents: Sequence[PaperDocument],
         state: _RunState,
+        *,
+        batch_context: str | None = None,
     ) -> ReviewResult:
         """执行一次（含至多一次修复重试）的审查调用。
 
@@ -614,6 +822,7 @@ class ReviewEngine:
             prompt: 审查标准文本。
             documents: 送入本次调用的文档。
             state: 运行状态累计器。
+            batch_context: 可选的批次上下文说明。
 
         Returns:
             解析成功的 ReviewResult。
@@ -621,7 +830,11 @@ class ReviewEngine:
         Raises:
             ReviewParseError: 首次解析与修复重试均失败。
         """
-        messages = build_messages(prompt, documents)
+        messages = build_messages(
+            prompt,
+            documents,
+            batch_context=batch_context,
+        )
         response = self.client.chat(messages)
         state.record(response)
         try:
@@ -649,12 +862,15 @@ class ReviewEngine:
         self,
         partials: Sequence[ReviewResult],
         state: _RunState,
+        *,
+        merge_context: str | None = None,
     ) -> ReviewResult:
         """调用 LLM 合并部分结果，解析失败时走确定性兜底合并。
 
         Args:
             partials: 各分块的部分结果。
             state: 运行状态累计器。
+            merge_context: 分批覆盖与调和说明，置于 JSON 负载之前。
 
         Returns:
             合并后的 ReviewResult。
@@ -664,9 +880,14 @@ class ReviewEngine:
             ensure_ascii=False,
             indent=2,
         )
+        user_content = (
+            f"{merge_context}\n\n## 各部分审查结果\n{payload}"
+            if merge_context
+            else payload
+        )
         messages = [
             {"role": "system", "content": MERGE_SYSTEM_PROMPT},
-            {"role": "user", "content": payload},
+            {"role": "user", "content": user_content},
         ]
         response = self.client.chat(messages)
         state.record(response)
@@ -724,9 +945,28 @@ class ReviewEngine:
                 max_images=self.max_images_per_request,
                 image_tokens=estimate_image_tokens(self.vision_dpi),
             )
+        document_pages = _document_page_map(documents)
+        scopes = [
+            BatchScope(
+                index=index,
+                total=len(chunks),
+                filename=chunk.filename,
+                pages=_chunk_pages(chunk),
+                document_pages=document_pages.get(chunk.filename, ()),
+            )
+            for index, chunk in enumerate(chunks, start=1)
+        ]
         partials: list[ReviewResult] = []
-        for chunk in chunks:
+        for chunk, scope in zip(chunks, scopes, strict=True):
             state.record_image_batch(chunk)
-            partials.append(self._review_chunk(prompt, [chunk], state))
-        result = self._merge(partials, state)
+            partials.append(
+                self._review_chunk(
+                    prompt,
+                    [chunk],
+                    state,
+                    batch_context=_batch_context_text(scope),
+                )
+            )
+        merge_context = _merge_context_text(scopes, document_pages)
+        result = self._merge(partials, state, merge_context=merge_context)
         return result, state.to_meta("map-reduce")
