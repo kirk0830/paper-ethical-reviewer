@@ -48,3 +48,4 @@
 | [TASK-022](TASK-022-forensics-sandbox.md) | 取证重放受约束子进程沙箱（python -I -E + Job Object + 护栏 + sha256 缓存） | TASK-021 | Accepted |
 | [TASK-023](TASK-023-frontend-help-urls-pdf-note.md) | 前端：教程面板补配置网址 + 论文输入卡 PDF-only 提示（与 022 并行） | TASK-020 | Accepted |
 | [TASK-024](TASK-024-forensics-si-acquisition.md) | 取证数值提取框架 + SI/数据文件直读（xlsx/csv/txt，openpyxl） | TASK-021、022 | Accepted |
+| [TASK-025](TASK-025-forensics-pdf-acquisition.md) | 取证 PDF 数值提取（文本层表格双通道 + 矢量层 spike） | TASK-024 | In Progress |
