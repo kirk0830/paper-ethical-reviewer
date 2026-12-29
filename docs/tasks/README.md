@@ -62,3 +62,4 @@
 | [TASK-035](TASK-035-desktop-install-e2e-verification.md) | 装机实测：重建 NSIS（含 032）→ 静默安装 → 真实窗口全链路验证（用户授权装机） | TASK-030、031、032 | Accepted |
 | [TASK-036](TASK-036-build-script-robustness.md) | 构建脚本加固：UTF-8 BOM（PS 5.1 兼容）+ npm ci 占用防护（035 bug 2/3） | TASK-035 | Accepted |
 | [TASK-037](TASK-037-frontend-gating-credential-fallback.md) | 前端门控放宽：url/key 可空走凭据回退 + 状态灯黄灯回退提示（035 bug 1，ADR-0012 修订） | TASK-026、035 | Accepted |
+| [TASK-038](TASK-038-multimodal-vision-probe.md) | 多模态主审查立项探测：端点视觉实证 + 渲染 DPI/token 成本实测（用户裁定立项） | 无 | In Progress |
