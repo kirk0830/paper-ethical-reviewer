@@ -39,3 +39,4 @@
 | [TASK-013](TASK-013-desktop-ui-redesign.md) | 桌面壳界面重设计（Quiet workspace 基线、报告渲染、深色模式、dev 预览桥） | TASK-012 | Accepted |
 | [TASK-014](TASK-014-backend-model-settings-context-window.md) | 后端：CLI 上下文窗口覆盖 + Rust 按模型设置数据模型/迁移/注入 | TASK-011、012 | Accepted |
 | [TASK-015](TASK-015-frontend-model-settings-status-bar.md) | 前端：按模型设置页、主页三级联动、底部状态栏与署名 | TASK-013、014 | Accepted |
+| [TASK-016](TASK-016-preview-sequence-risk-regex.md) | 修复 dev 预览事件乱序与风险徽章正则健壮性 | TASK-015 | Accepted |

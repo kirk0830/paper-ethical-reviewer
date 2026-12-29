@@ -89,7 +89,7 @@ function stripLeadingText(element: Element, count: number): void {
  */
 export function extractRisk(markdown: string): RiskInfo | null {
   const match =
-    /risk_level[）)]*\s*[：:]\s*(high|medium|low|none)/i.exec(markdown);
+    /risk_level[）)]*\**\s*[：:]\s*(high|medium|low|none)/i.exec(markdown);
   if (match === null) {
     return null;
   }

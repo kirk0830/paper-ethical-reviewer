@@ -226,8 +226,10 @@ function runReviewSequence(): void {
       emit('run-exit', { kind: 'review', code: 0, cancelled: false });
     }],
   ];
+  let offset = 0;
   for (const [delay, action] of steps) {
-    later(delay, action);
+    offset += delay;
+    later(offset, action);
   }
 }
 
@@ -261,8 +263,10 @@ function runExtractSequence(): void {
       emit('run-exit', { kind: 'extract', code: 0, cancelled: false });
     }],
   ];
+  let offset = 0;
   for (const [delay, action] of steps) {
-    later(delay, action);
+    offset += delay;
+    later(offset, action);
   }
 }
 
