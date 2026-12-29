@@ -16,6 +16,7 @@ dependencies = [
     "keyring",
     "tomli-w",
     "cryptography",
+    "numpy",
 ]
 
 [project.scripts]

@@ -9,6 +9,7 @@ python = "3.12.*"
 [pypi-dependencies]
 paper-ethical-reviewer = { path = ".", editable = true }
 cryptography = "*"
+numpy = "*"
 
 [feature.dev.dependencies]
 pytest = "*"
