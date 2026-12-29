@@ -1,6 +1,6 @@
 # TASK-035: 装机实测——重建 NSIS（含 032）→ 静默安装 → 真实窗口全链路验证
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-030/031/032（发布基础与关于页已验收）；用户 2026-12-29 授权在本机运行安装程序（写注册表/卸载项）
 - 设计依据：ADR-0014 §2§5；docs/guide/build.md；TASK-008 真实冒烟先例（凭据已在 Windows 凭据管理器）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -47,3 +47,7 @@ Tauri NSIS 支持 `/S` 静默（installMode 默认 currentUser；如需指定目
 ## 交付报告（≤400 字）
 
 步骤 1-5 真实数字（产物体积、安装路径、CDP 端口、链路耗时、verdict）、验证矩阵、假设与待决、bug 清单、未做项。
+
+## 验收记录
+
+- [2026-12-29] 验收：**通过（Accepted，验证任务；bug 清单另立卡分诊）**。组长独立抽查：安装目录 %LOCALAPPDATA%\paper-ethical-reviewer 含主 exe 3,519,488 B + **sidecar paper-review.exe 39,821,969 B 同目录** + uninstall.exe ✓；HKCU 卸载项 DisplayName/DisplayVersion 0.1.0/InstallLocation ✓；新 NSIS 40,873,560 B（22:21:37，含 032）✓；应用进程 pid 33156 存活 ✓；**report.json 独立读取**：verdict.risk_level=none、issues 0、limitations 6 ✓；报告目录密钥扫描（sk-/bearer/authorization）**0 命中** ✓；scratch/task035 证据齐全 ✓。子代理 CDP 实测采信：topbar 三按钮/关于模态（0 href、Esc/遮罩/关闭、焦点归还）/提示卡 128px/进度带同行/门控初始禁用/深色切换 全过；UI→sidecar「仅解析文本」1.4s 退出 0（106.3KB）；路径 B 安装版 sidecar 真实审查 32s 退出 0（22 页 cache_hit、tokens 39811/5227、Paratera 端点）。**路径 A 失败原因=bug 1**（门控强制 settings.api_key 非空，CLI 回退链在 UI 内不可用）。**采信假设**：DeepSeek 端点 401 因 PARATERA 密钥非 DeepSeek 密钥，UI 设置存 Paratera 地址；PS 5.1 解析失败改 pwsh（bug 2）；npm ci EPERM 改 npm install（bug 3）。**bug 清单**：① 门控阻断凭据回退（设计决策，待用户裁定）；② build-desktop.ps1 无 BOM 致 PS 5.1 解析失败；③ npm ci 遇 dev server 占用 EPERM 且损坏 node_modules；④ 安装目录与 CLI 数据目录嵌套（%LOCALAPPDATA%\paper-ethical-reviewer\paper-ethical-reviewer），卸载会连带删 CLI 配置/缓存（组长 ls 目视确认嵌套存在）。**未做**：卸载测试、UI 内真实审查（受 bug 1 阻断）。提交：<hash 待回填>。
