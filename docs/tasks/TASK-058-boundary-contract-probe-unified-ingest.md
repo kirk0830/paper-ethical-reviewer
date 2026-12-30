@@ -35,4 +35,4 @@ scratch/TASK-058-delivery.md：探针事实表（支持度/强制效果/静默�
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过。组长独立复跑：ruff ✓、pytest 871 passed（基线 863，+8，2 处请求计数按三态降级同步）。探针事实核对：端点接受 json_schema(strict) 且强制有效——A2 对抗用例显式索要 issues_note 仍被消除，B1-B3 短样本 3/3 清洁首过 calls=1 零抢救（对照 057 基线 2 调用 1 抢救）；静默忽略排除判定方法成立。client 三态降级（json_schema→json_object→none）与拒图语义保留、摄入统一 ingest_review_json（extra=forbid 不变）、恢复链/预算/检查点/标注不变核对无误。额外键政策维持不松绑（探针证明无需）。根因闭环完成。提交：<hash>
+- [2026-12-30] 验收：通过。组长独立复跑：ruff ✓、pytest 871 passed（基线 863，+8，2 处请求计数按三态降级同步）。探针事实核对：端点接受 json_schema(strict) 且强制有效——A2 对抗用例显式索要 issues_note 仍被消除，B1-B3 短样本 3/3 清洁首过 calls=1 零抢救（对照 057 基线 2 调用 1 抢救）；静默忽略排除判定方法成立。client 三态降级（json_schema→json_object→none）与拒图语义保留、摄入统一 ingest_review_json（extra=forbid 不变）、恢复链/预算/检查点/标注不变核对无误。额外键政策维持不松绑（探针证明无需）。根因闭环完成。提交：dbefc87
