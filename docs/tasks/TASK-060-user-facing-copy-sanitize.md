@@ -36,4 +36,4 @@ scratch/TASK-060-delivery.md：新帮助文案、审计发现与修改清单、b
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过。组长独立复跑 npm run build ✓；内置浏览器独立禁词扫描：#max-tokens-hint 单段可操作指引、设置模态与向导全文禁词（393216/HTTP 200/salvage/抢救/schema/1735/Paratera/DeepSeek/scratch/task051/export-out/batch-run）零命中；直查 guide-code 两块为 D:\Downloads 示例路径、混合结构块标「示例」且指引完整；留底三文件名保留。内部事实归档确认 design.md §5 已载并注明仅内部存档。提交：<hash>
+- [2026-12-30] 验收：通过。组长独立复跑 npm run build ✓；内置浏览器独立禁词扫描：#max-tokens-hint 单段可操作指引、设置模态与向导全文禁词（393216/HTTP 200/salvage/抢救/schema/1735/Paratera/DeepSeek/scratch/task051/export-out/batch-run）零命中；直查 guide-code 两块为 D:\Downloads 示例路径、混合结构块标「示例」且指引完整；留底三文件名保留。内部事实归档确认 design.md §5 已载并注明仅内部存档。提交：231941a
