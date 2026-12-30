@@ -110,4 +110,4 @@
   - **用户数据保护**：settings.dat 字节级恢复 998 B、sha256 6fa3542e30e9372946354bdfdefdab4b4e5e30a77edd750ac5070fedec0425fc 与备份一致 ✓；GUI/CLI/proxy 残留进程 0 ✓。
   - **文档**：README/guide/usage/build 的 --cert/--cache-dir/优先级链/缓存检查点/首次弹窗/中文 NSIS 说明经 diff 审阅准确、无密钥 ✓。
   - ** minor 未做项（不阻断发布）**：卸载向导未实机实测（NSIS languages 配置对安装/卸载对称生效）；本地 NSIS 包构建于 index.html 修正前（关于页 v0.1.0），**实际分发包由 CI 从修正后源码构建将为 v0.1.1**，组长将于 Release 出包后下载核验版本。
-  - 假设采信：run2a 第 3 批因代理上游偶发 502 触发 retry/split 后成功、run1 第 2 批首次 600s 超时客户端自动重试成功，均属恢复链正常行为非新增审阅运行。提交：见本卡提交哈希。
+  - 假设采信：run2a 第 3 批因代理上游偶发 502 触发 retry/split 后成功、run1 第 2 批首次 600s 超时客户端自动重试成功，均属恢复链正常行为非新增审阅运行。提交：3c5c965。
