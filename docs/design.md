@@ -69,8 +69,9 @@
 
 ## 5. LLM 审查
 
-- 协议：OpenAI 兼容 `/chat/completions`（`base_url` + `api_key` + `model` + 可选 `reasoning_effort`）。
-- 仅传显式配置的字段：`reasoning_effort` 非空才传；默认不传 `temperature`。
+- 协议：OpenAI 兼容 `/chat/completions`（`base_url` + `api_key` + `model` + 可选 `reasoning_effort` + 可选 `max_tokens`）。
+- 仅传显式配置的字段：`reasoning_effort` 非空才传；默认不传 `temperature`；`max_tokens` 未设置（空/0）不传（跟随服务端默认）。
+- 输出上限参数化（ADR-0019）：`[llm] max_tokens`（可选正整数，0 = 未设置）→ CLI `--max-tokens` / 环境变量 `PAPER_REVIEW_LLM_MAX_TOKENS`，优先级 CLI > env > 配置。设置后 single/map-reduce 各批次首次调用显式携带；推理模型 reasoning token 计入该额度。恢复链（加大预算重发 16000、合并、修复）不受此上限束缚，维持 ADR-0016 契约。
 - 提示词注入：
   - system 消息（工具固定）：输出 JSON 结构约束 + 证据引用规则（只可引用给定文本、标注文档与页码锚点）。
   - user 消息：审查标准（默认 `defaults/default_prompt.md`，`--prompt-file` / `--prompt` 覆盖）+ 分隔 + 论文全文（含 `<<<DOC role=main file=...>>>` 标记与页码锚点）。
@@ -124,6 +125,7 @@ reasoning_effort = ""      # 空 = 不传
 context_window = 128000
 timeout_s = 600
 max_retries = 3
+max_tokens = 0             # 0 = 不传（服务端默认）；正整数 = 首次调用输出上限
 
 [ocr]
 mode = "auto"              # auto | always | local
@@ -140,9 +142,9 @@ cache_dir = ""             # 空 = LOCALAPPDATA 默认
   - `ocr.mineru.token`：`MINERU_API_TOKEN` → `MINERU_API_KEY`
   - `ocr.paddleocr.api_key`：`PADDLEOCR_API_KEY` → `PADDLE_OCR_API`
 - 其他环境变量：`llm.base_url` 为空时回退 `PARATERA_MAAS_URL`；PaddleOCR 读取 `PADDLE_OCR_URL`（完整 job 地址，默认官方 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`）与 `PADDLE_OCR_MODEL`（默认 `PaddleOCR-VL-1.8`）；显式构造参数优先于环境变量。MinerU API base 固定官方 `https://mineru.net/api/v4`。
-- 命令行覆盖：`--base-url --model --reasoning-effort --api-key`（仅本次运行生效，不落盘）。
+- 命令行覆盖：`--base-url --model --reasoning-effort --max-tokens --api-key`（仅本次运行生效，不落盘；`--max-tokens` 须为正整数）。
 - `--cert` 与缓存目录（ADR-0016）：`review --cert FILE.cert` 直接解密便携证书注入 LLM（含 selected_effort/context_window）与 OCR 凭据到内存配置（空字段不覆盖），优先级为 config/env 之上、`--base-url` 等显式命令行参数之下；不写环境变量、不落盘、不打印密钥。缓存根目录优先级 `--cache-dir` > `PAPER_REVIEW_CACHE` > `paths.cache_dir` > 默认用户缓存目录，作用于 OCR 缓存、取证缓存、页面 PNG 渲染缓存与批次检查点。
-- 会话环境变量覆盖（桌面壳注入，ADR-0006/0008）：`PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT / _CONTEXT_WINDOW`（仅非空生效；`_CONTEXT_WINDOW` 解析为正整数覆盖 `llm.context_window`，影响 map-reduce 分段）。优先级：命令行参数 > 会话环境变量 > config.toml/凭据管理器/服务商环境变量。
+- 会话环境变量覆盖（桌面壳注入，ADR-0006/0008）：`PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT / _CONTEXT_WINDOW / _MAX_TOKENS`（仅非空生效；`_CONTEXT_WINDOW` 解析为正整数覆盖 `llm.context_window`，影响 map-reduce 分段；`_MAX_TOKENS` 仅接受正整数覆盖 `llm.max_tokens`，非法值忽略）。优先级：命令行参数 > 会话环境变量 > config.toml/凭据管理器/服务商环境变量。
 - OCR 会话环境变量覆盖（ADR-0009）：`PAPER_REVIEW_OCR_MODE / _CLOUD_PROVIDER / _FALLBACK_PROVIDER（none=禁用降级）/ _MINERU_TOKEN / _PADDLEOCR_API_KEY / _PADDLEOCR_URL / _PADDLEOCR_MODEL`，仅非空生效，凭据覆盖优先于凭据管理器与服务商环境变量。
 - 可移植证书（ADR-0009）：`paper-review cert export --out F` 从桌面 settings.dat 组装 payload 并以 AES-256-GCM（K=SHA256("paper-ethical-reviewer-cert-v1")）加密为 `.cert`；桌面导入/卸载证书；导入后 API 输入框只读显示「已通过证书进行配置」。
 
@@ -155,6 +157,7 @@ paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
                   [--cache-dir DIR] [--cert FILE.cert]
                   [--config F] [--events -|FILE]
                   [--base-url URL --api-key KEY --model M --reasoning-effort E]
+                  [--max-tokens N]
 paper-review extract <pdf> [--ocr ...] [--out DIR] [--cache-dir DIR] [--no-cache]
 paper-review config set <dotted.key> <value>
 paper-review config set-key <llm.api_key|ocr.mineru.token|ocr.paddleocr.api_key> [--stdin]

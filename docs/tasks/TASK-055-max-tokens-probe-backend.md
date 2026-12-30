@@ -1,6 +1,6 @@
 # TASK-055: 截断排查实测与 max_tokens 参数化（后端）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：ADR-0019、TASK-045（恢复链契约）
 - 派发对象：`-bqiao` 子代理（后端；与 TASK-052 并行，范围不重叠）
 
@@ -31,3 +31,7 @@ ADR-0019 背景所述截断机制待实测证实并参数化。本卡只做 CLI/
 ## 交付报告格式
 
 scratch/TASK-055-delivery.md：实测事实表（各预算档 finish_reason/usage/salvaged + 端点上限报错原文）、改动清单、测试结果、假设与待决。回复 ≤150 字。
+
+## 验收记录
+
+- [2026-12-30] 验收：通过。组长独立复跑：ruff check/format ✓、pytest 854 passed（基线 830，+24）；探针产物 results.json/limit_probe*.json/runs 齐全；参数化优先级与恢复链不变核对无误。**重要更正**：实测推翻 ADR-0019 背景的截断假设——7 请求全 finish=stop、completion 935–2366 远未触顶；salvage 真因是 single 模式 allow_nested=False 下模型结构嵌套/额外键判解析失败（结构抢救被误标为截断）。端点上限实测 393216，超出 HTTP 200 body null；服务端默认额度仅下界 ≥1735。056 帮助信息按实测修订；single 嵌套上移与抢救标注区分另报用户裁定（ADR-0020/TASK-057 待立）。另：子代理发现会话 shell 仍存在 PARATERA_* 变量（已进程内清除未使用），提请用户核查环境变量关闭范围。提交：<hash>

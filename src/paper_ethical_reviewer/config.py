@@ -66,7 +66,10 @@ class _Section(BaseModel):
 
 
 class LlmConfig(_Section):
-    """LLM 调用相关配置。"""
+    """LLM 调用相关配置。
+
+    ``max_tokens`` 为 0 表示未设置（首次调用不传该参数，跟随服务端默认）。
+    """
 
     base_url: str = ""
     model: str = ""
@@ -74,6 +77,7 @@ class LlmConfig(_Section):
     context_window: int = DEFAULT_CONTEXT_WINDOW
     timeout_s: int = 600
     max_retries: int = 3
+    max_tokens: int = Field(default=0, ge=0)
 
 
 class OcrConfig(_Section):
@@ -277,6 +281,10 @@ def set_value(cfg: AppConfig, dotted_key: str, value: str) -> AppConfig:
     elif dotted_key in _INT_KEYS:
         section, field = dotted_key.split(".")
         data[section][field] = _parse_positive_int(dotted_key, value)
+    elif dotted_key == "llm.max_tokens":
+        data["llm"]["max_tokens"] = (
+            _parse_positive_int(dotted_key, value) if value.strip() else 0
+        )
     elif dotted_key in _FORENSICS_STR_KEYS:
         _, section, field = dotted_key.split(".")
         data["forensics"][section][field] = value

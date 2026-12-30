@@ -12,6 +12,7 @@ from paper_ethical_reviewer.env_overrides import (
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
     ENV_LLM_CONTEXT_WINDOW,
+    ENV_LLM_MAX_TOKENS,
     ENV_LLM_MODEL,
     ENV_LLM_REASONING_EFFORT,
     ENV_OCR_CLOUD_PROVIDER,
@@ -491,3 +492,35 @@ def test_apply_env_overrides_vision_dpi_invalid_keeps(raw: str) -> None:
 
     updated = apply_env_overrides(_vision_cfg(), {ENV_VISION_DPI: raw})
     assert updated.vision.dpi == 100
+
+
+def test_apply_env_overrides_max_tokens_positive_int() -> None:
+    """合法正整数覆盖 llm.max_tokens（去除首尾空白）。"""
+    cfg = _base_cfg()
+    updated = apply_env_overrides(cfg, {ENV_LLM_MAX_TOKENS: " 16000 "})
+    assert updated.llm.max_tokens == 16000
+    assert cfg.llm.max_tokens == 0
+
+
+def test_apply_env_overrides_max_tokens_overrides_config_value() -> None:
+    """环境变量覆盖配置中的 max_tokens 且不影响其他字段。"""
+    cfg = AppConfig(llm={"model": "cfg-model", "max_tokens": 6000})
+    updated = apply_env_overrides(cfg, {ENV_LLM_MAX_TOKENS: "32000"})
+    assert updated.llm.max_tokens == 32000
+    assert updated.llm.model == "cfg-model"
+    assert cfg.llm.max_tokens == 6000
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "abc", "0", "-5", "12.5"])
+def test_apply_env_overrides_max_tokens_invalid_keeps_value(raw: str) -> None:
+    """空串、非法或非正整数值保留原 max_tokens 且不抛错。"""
+    cfg = AppConfig(llm={"max_tokens": 6000})
+    updated = apply_env_overrides(cfg, {ENV_LLM_MAX_TOKENS: raw})
+    assert updated.llm.max_tokens == 6000
+
+
+def test_apply_env_overrides_max_tokens_missing_keeps_value() -> None:
+    """缺失该环境变量时保留原 max_tokens。"""
+    cfg = AppConfig(llm={"max_tokens": 6000})
+    updated = apply_env_overrides(cfg, {})
+    assert updated.llm.max_tokens == 6000

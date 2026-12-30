@@ -21,6 +21,7 @@ from paper_ethical_reviewer.env_overrides import (
     ENV_FORENSICS_VISION_MODEL,
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
+    ENV_LLM_MAX_TOKENS,
     ENV_LLM_MODEL,
     ENV_LLM_REASONING_EFFORT,
 )
@@ -54,6 +55,7 @@ _REVIEW_OPTIONS = (
     "--api-key",
     "--model",
     "--reasoning-effort",
+    "--max-tokens",
 )
 
 
@@ -100,6 +102,7 @@ def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
         ENV_LLM_API_KEY,
         ENV_LLM_MODEL,
         ENV_LLM_REASONING_EFFORT,
+        ENV_LLM_MAX_TOKENS,
         ENV_FORENSICS_ENABLED,
         ENV_FORENSICS_VISION_BASE_URL,
         ENV_FORENSICS_VISION_MODEL,
@@ -1083,3 +1086,91 @@ def test_review_vision_flags_and_env_priority(
     )
     assert cli_wins.vision.enabled is True
     assert cli_wins.vision.dpi == 100
+
+
+def test_review_max_tokens_priority_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """max_tokens 优先级 CLI > env > 配置；未设置不传；非正值退出码 2。"""
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        "[llm]\n"
+        'base_url = "https://api.example.com/v1"\n'
+        'model = "test-model"\n'
+        "max_tokens = 3000\n"
+        "\n[paths]\n"
+        f'output_dir = "{(tmp_path / "reports").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    cfg_default_path = tmp_path / "default.toml"
+    cfg_default_path.write_text(
+        "[llm]\n"
+        'base_url = "https://api.example.com/v1"\n'
+        'model = "test-model"\n'
+        "\n[paths]\n"
+        f'output_dir = "{(tmp_path / "reports").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    pdf = _dummy_pdf(tmp_path)
+    captured: dict[str, Any] = {}
+
+    def fake_build_llm_client(
+        cfg: Any, *, api_key_override: str | None = None
+    ) -> str:
+        return "FAKE-CLIENT"
+
+    def fake_run_review(paths: Any, **kwargs: Any) -> RunSummary:
+        captured["cfg"] = kwargs["cfg"]
+        return RunSummary(
+            (
+                PaperOutcome(
+                    paper_id="pid_mt",
+                    status="ok",
+                    report_dir=tmp_path / "out" / "pid_mt",
+                    error=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(cli, "build_llm_client", fake_build_llm_client)
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+
+    def run(cfg_file: Path, extra: list[str]) -> Any:
+        captured.clear()
+        result = runner.invoke(
+            cli.app,
+            [
+                "review",
+                str(pdf),
+                "--config",
+                str(cfg_file),
+                "--prompt",
+                "标准差",
+                *extra,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        return captured["cfg"]
+
+    assert run(cfg_path, []).llm.max_tokens == 3000
+    monkeypatch.setenv(ENV_LLM_MAX_TOKENS, "6000")
+    assert run(cfg_path, []).llm.max_tokens == 6000
+    assert run(cfg_path, ["--max-tokens", "12000"]).llm.max_tokens == 12000
+    monkeypatch.delenv(ENV_LLM_MAX_TOKENS)
+    assert run(cfg_default_path, []).llm.max_tokens == 0
+
+    for bad in ("0", "-5"):
+        result = runner.invoke(
+            cli.app,
+            [
+                "review",
+                str(pdf),
+                "--config",
+                str(cfg_default_path),
+                "--prompt",
+                "标准差",
+                f"--max-tokens={bad}",
+            ],
+        )
+        assert result.exit_code == 2, bad
+        assert "正整数" in result.output

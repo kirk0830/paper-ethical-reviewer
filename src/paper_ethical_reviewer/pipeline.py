@@ -915,6 +915,7 @@ def review_paper(
         context_window=cfg.llm.context_window,
         max_images_per_request=cfg.vision.max_images_per_request,
         vision_dpi=cfg.vision.dpi,
+        max_tokens=cfg.llm.max_tokens or None,
         checkpoint_dir=cache_root_path / "review_batches",
         no_cache=no_cache,
         on_event=(

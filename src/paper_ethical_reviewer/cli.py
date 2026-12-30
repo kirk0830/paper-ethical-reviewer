@@ -350,6 +350,16 @@ def review(
             help="覆盖 llm.reasoning_effort（仅本次运行）。",
         ),
     ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-tokens",
+            help=(
+                "覆盖 llm.max_tokens（仅本次运行，正整数；未设置不传，"
+                "跟随服务端默认）。"
+            ),
+        ),
+    ] = None,
 ) -> None:
     """审查一篇或多篇论文并写出报告。"""
     if prompt is not None and prompt_file is not None:
@@ -387,6 +397,10 @@ def review(
         cfg.llm.model = model
     if reasoning_effort is not None:
         cfg.llm.reasoning_effort = reasoning_effort
+    if max_tokens is not None:
+        if max_tokens <= 0:
+            _exit_with_error(f"--max-tokens 必须为正整数，收到: {max_tokens!r}")
+        cfg.llm.max_tokens = max_tokens
     if ocr is not None:
         if ocr not in _OCR_MODES:
             _exit_with_error(f"--ocr 仅允许 auto|always|local，收到: {ocr!r}")

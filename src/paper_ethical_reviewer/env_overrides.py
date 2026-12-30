@@ -13,6 +13,7 @@ ENV_LLM_API_KEY = "PAPER_REVIEW_LLM_API_KEY"
 ENV_LLM_MODEL = "PAPER_REVIEW_LLM_MODEL"
 ENV_LLM_REASONING_EFFORT = "PAPER_REVIEW_LLM_REASONING_EFFORT"
 ENV_LLM_CONTEXT_WINDOW = "PAPER_REVIEW_LLM_CONTEXT_WINDOW"
+ENV_LLM_MAX_TOKENS = "PAPER_REVIEW_LLM_MAX_TOKENS"
 
 ENV_CACHE_DIR = "PAPER_REVIEW_CACHE"
 
@@ -123,6 +124,9 @@ def apply_env_overrides(
     context_window = _positive_int(source, ENV_LLM_CONTEXT_WINDOW)
     if context_window is not None:
         data["llm"]["context_window"] = context_window
+    max_tokens = _positive_int(source, ENV_LLM_MAX_TOKENS)
+    if max_tokens is not None:
+        data["llm"]["max_tokens"] = max_tokens
     _apply_ocr_overrides(data["ocr"], source)
     _apply_forensics_overrides(data["forensics"], source)
     _apply_vision_overrides(data["vision"], source)

@@ -1,5 +1,6 @@
 """config 模块单元测试。"""
 
+import tomllib
 from pathlib import Path
 
 import platformdirs
@@ -224,7 +225,12 @@ def test_config_file_contains_no_secret_fields(tmp_path: Path) -> None:
     save_config(AppConfig(), path)
     text = path.read_text(encoding="utf-8")
     assert "api_key" not in text
-    assert "token" not in text
+    data = tomllib.loads(text)
+    llm_keys = set(data["llm"])
+    assert "max_tokens" in llm_keys
+    assert not llm_keys & {"api_key", "token", "secret", "password"}
+    assert "mineru" not in data.get("ocr", {})
+    assert "paddleocr" not in data.get("ocr", {})
 
 
 def test_forensics_config_defaults() -> None:
@@ -374,3 +380,44 @@ def test_vision_config_rejects_invalid_loaded_values(tmp_path: Path) -> None:
     path.write_text("[vision]\nmax_images_per_request = 11\n", encoding="utf-8")
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+def test_llm_max_tokens_default_and_set_value() -> None:
+    """llm.max_tokens 默认 0（不传），可设为正整数，空串恢复 0。"""
+    cfg = AppConfig()
+    assert cfg.llm.max_tokens == 0
+    updated = set_value(cfg, "llm.max_tokens", "16000")
+    assert updated.llm.max_tokens == 16000
+    cleared = set_value(updated, "llm.max_tokens", "")
+    assert cleared.llm.max_tokens == 0
+    assert set_value(updated, "llm.max_tokens", "   ").llm.max_tokens == 0
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "12.5", "1e6"])
+def test_set_value_llm_max_tokens_invalid_raises(bad: str) -> None:
+    """非法 llm.max_tokens 取值抛出 ConfigError。"""
+    with pytest.raises(ConfigError):
+        set_value(AppConfig(), "llm.max_tokens", bad)
+
+
+def test_llm_max_tokens_load_and_validation(tmp_path: Path) -> None:
+    """配置文件中的 llm.max_tokens 合法加载、负数加载失败。"""
+    path = tmp_path / "cfg.toml"
+    path.write_text("[llm]\nmax_tokens = 6000\n", encoding="utf-8")
+    assert load_config(path).llm.max_tokens == 6000
+    path.write_text("[llm]\nmax_tokens = -1\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+    path.write_text('[llm]\nmax_tokens = "big"\n', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)
+
+
+def test_llm_max_tokens_save_load_round_trip(tmp_path: Path) -> None:
+    """含 llm.max_tokens 的配置可保存并原样读回。"""
+    path = tmp_path / "cfg.toml"
+    cfg = set_value(AppConfig(), "llm.max_tokens", "16000")
+    save_config(cfg, path)
+    loaded = load_config(path)
+    assert loaded.llm.max_tokens == 16000
+    assert loaded == cfg

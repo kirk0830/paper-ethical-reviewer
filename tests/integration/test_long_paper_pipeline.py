@@ -998,3 +998,81 @@ def test_cli_cert_bad_or_missing_exit_2(
     )
     assert result.exit_code == 2
     assert "读取证书失败" in result.output
+
+
+def test_run_review_cfg_max_tokens_in_first_request_and_recovery(
+    tmp_path: Path,
+) -> None:
+    """配置 max_tokens 进入首次请求体；截断恢复链仍以 16000 重发。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_pdf(1))
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        bodies.append(body)
+        if len(bodies) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "截断内容",
+                            },
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "model": "test-model",
+                    "usage": {
+                        "prompt_tokens": 5,
+                        "completion_tokens": 3,
+                    },
+                },
+            )
+        return _chat_response(_result_json(summary="恢复成功"))
+
+    cfg = _cfg(vision_enabled=False)
+    cfg.llm.max_tokens = 9000
+    summary = run_review(
+        [pdf_path],
+        cfg=cfg,
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=_make_client(handler),
+        cloud_extractors={},
+        no_cache=True,
+    )
+    assert summary.outcomes[0].status == "ok"
+    assert len(bodies) == 2
+    assert bodies[0]["max_tokens"] == 9000
+    assert bodies[1]["max_tokens"] == 16000
+
+
+def test_run_review_default_omits_max_tokens_in_request(
+    tmp_path: Path,
+) -> None:
+    """未配置 max_tokens 时首次请求体不含该字段。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_pdf(1))
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _chat_response(_result_json(summary="默认完成"))
+
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=False),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out2",
+        cache_root=tmp_path / "cache2",
+        llm_client=_make_client(handler),
+        cloud_extractors={},
+        no_cache=True,
+    )
+    assert summary.outcomes[0].status == "ok"
+    assert len(bodies) == 1
+    assert "max_tokens" not in bodies[0]

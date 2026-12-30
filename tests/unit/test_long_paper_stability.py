@@ -1585,3 +1585,112 @@ def test_single_budget_retry_length_exhausted_salvages_first_content() -> None:
     assert [issue.title for issue in result.issues] == ["问题一", "问题二"]
     assert len(bodies) == 2
     assert bodies[1]["max_tokens"] == 16000
+
+
+def test_single_first_call_carries_configured_max_tokens() -> None:
+    """配置 max_tokens 时 single 首次调用显式携带；未配置不传该字段。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(_result_json(summary="定向结论"))
+
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n短正文。",
+    )
+    result, meta = ReviewEngine(
+        _client(handler),
+        max_tokens=12000,
+    ).review(_PROMPT, [doc])
+    assert result.verdict.summary == "定向结论"
+    assert meta.calls == 1
+    assert bodies[0]["max_tokens"] == 12000
+
+    bodies.clear()
+    ReviewEngine(_client(handler)).review(_PROMPT, [doc])
+    assert "max_tokens" not in bodies[0]
+
+
+def test_single_explicit_max_tokens_empty_length_retries_16000() -> None:
+    """显式 max_tokens 下空正文 finish=length 视同截断并以 16000 重发。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        bodies.append(body)
+        if len(bodies) == 1:
+            return _response("", finish_reason="length")
+        return _response(_result_json(summary="重发成功"))
+
+    doc = PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="<!-- page: 1 -->\n短正文。",
+    )
+    result, meta = ReviewEngine(
+        _client(handler),
+        max_tokens=1000,
+    ).review(_PROMPT, [doc])
+    assert result.verdict.summary == "重发成功"
+    assert meta.calls == 1
+    assert meta.repair_retries == 1
+    assert bodies[0]["max_tokens"] == 1000
+    assert bodies[1]["max_tokens"] == 16000
+    assert bodies[1]["messages"] == bodies[0]["messages"]
+
+
+def test_map_reduce_first_calls_carry_max_tokens_recovery_unchanged() -> None:
+    """map-reduce 各批首次调用携带设置值；重发与合并仍固定 16000。"""
+    bodies: list[dict[str, Any]] = []
+    page1_calls = 0
+    truncated = '{"verdict":{"risk_level":"low","summary":"x"},"issues":[{'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal page1_calls
+        body = _body(request)
+        bodies.append(body)
+        if _is_merge(body):
+            return _response(_result_json(summary="合并"))
+        text = _user_text(body)
+        if "第1页" in text:
+            page1_calls += 1
+            if page1_calls == 1:
+                return _response(truncated, finish_reason="length")
+            return _response(_result_json(summary="部分一"))
+        return _response(_result_json(summary="部分二"))
+
+    engine = ReviewEngine(
+        _client(handler),
+        max_images_per_request=1,
+        max_tokens=12000,
+    )
+    engine.review(_PROMPT, [_vision_doc(2)])
+    page1 = [
+        body
+        for body in bodies
+        if not _is_merge(body) and "第1页" in _user_text(body)
+    ]
+    page2 = [
+        body
+        for body in bodies
+        if not _is_merge(body) and "第2页" in _user_text(body)
+    ]
+    merges = [body for body in bodies if _is_merge(body)]
+    assert page1[0]["max_tokens"] == 12000
+    assert page1[1]["max_tokens"] == 16000
+    assert page2[0]["max_tokens"] == 12000
+    assert merges[0]["max_tokens"] == 16000
+
+
+def test_engine_rejects_negative_max_tokens() -> None:
+    """max_tokens 为负数时构造 ReviewEngine 抛出 ValueError。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _response(_result_json())
+
+    with pytest.raises(ValueError):
+        ReviewEngine(_client(handler), max_tokens=-1)
+    with pytest.raises(ValueError):
+        ReviewEngine(_client(handler), max_tokens=True)  # type: ignore[arg-type]

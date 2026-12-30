@@ -1501,6 +1501,7 @@ class ReviewEngine:
         output_reserve_tokens: int = 4000,
         max_images_per_request: int = DEFAULT_MAX_IMAGES_PER_REQUEST,
         vision_dpi: int = 150,
+        max_tokens: int | None = None,
         checkpoint_dir: Path | None = None,
         no_cache: bool = False,
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
@@ -1514,13 +1515,15 @@ class ReviewEngine:
             output_reserve_tokens: 为模型输出预留的 token 数。
             max_images_per_request: 单次请求图像数上限（1~10）。
             vision_dpi: 视觉渲染 DPI，用于图像 token 估算。
+            max_tokens: 首次调用显式携带的输出上限；None 或 0 表示不传
+                （服务端默认）。恢复链重发预算不受此值限制。
             checkpoint_dir: 批次检查点目录；None 时不读写检查点。
             no_cache: 为 True 时既不读也不写批次检查点。
             on_event: 可选事件回调 ``(event_name, fields)``。
             should_cancel: 可选取消检查回调，返回 True 时在边界中止。
 
         Raises:
-            ValueError: 图像数上限不在 1~10 之间。
+            ValueError: 图像数上限不在 1~10 之间，或 max_tokens 为负。
         """
         if (
             isinstance(max_images_per_request, bool)
@@ -1530,11 +1533,18 @@ class ReviewEngine:
                 f"max_images_per_request 仅允许 1~"
                 f"{MAX_IMAGES_HARD_LIMIT}，收到: {max_images_per_request!r}"
             )
+        if max_tokens is not None and (
+            isinstance(max_tokens, bool) or max_tokens < 0
+        ):
+            raise ValueError(
+                f"max_tokens 仅允许正整数或 None，收到: {max_tokens!r}"
+            )
         self.client = client
         self.context_window = context_window
         self.output_reserve_tokens = output_reserve_tokens
         self.max_images_per_request = max_images_per_request
         self.vision_dpi = vision_dpi
+        self.max_tokens = max_tokens if max_tokens else None
         self.checkpoint_dir = checkpoint_dir
         self.no_cache = no_cache
         self.on_event = on_event
@@ -1614,6 +1624,9 @@ class ReviewEngine:
     ) -> ReviewResult:
         """执行 single 模式审查（首次 → 加大预算重发 → 抢救 → 修复重试）。
 
+        首次调用在引擎配置了 ``max_tokens`` 时显式携带，否则不传；显式
+        配置时首次抛出 ``LlmLengthExhaustedError`` 视同空正文截断进入重发，
+        未配置时维持客户端异常上抛的既有行为。
         加大预算重发抛 ``LlmError`` 时：拒图错误直接上抛以保留整篇视觉
         回退能力；已有严格可解析但截断的结果则补限制说明返回；否则对首次
         失败响应尝试 partialjson 抢救，仍不可得且确有失败输出可修复时走
@@ -1633,13 +1646,24 @@ class ReviewEngine:
         """
         messages = build_messages(prompt, documents)
         self._emit("llm_plan", mode="single", batches=0)
-        response = self.client.chat(messages)
-        state.record(response)
-        parsed = _try_clean_parse(response.content)
-        if parsed is not None and response.finish_reason != "length":
-            return parsed
+        try:
+            response = self.client.chat(messages, max_tokens=self.max_tokens)
+        except LlmLengthExhaustedError:
+            if self.max_tokens is None:
+                raise
+            response = None
+        parsed: ReviewResult | None = None
+        first_content = ""
+        if response is not None:
+            state.record(response)
+            parsed = _try_clean_parse(response.content)
+            if parsed is not None and response.finish_reason != "length":
+                return parsed
+            truncated = response.finish_reason == "length"
+            first_content = response.content
+        else:
+            truncated = True
         parsed_fallback = parsed
-        truncated = response.finish_reason == "length"
         reason = "输出因长度限制截断" if truncated else "首次输出无法解析"
         state.repair_retries += 1
         try:
@@ -1653,18 +1677,18 @@ class ReviewEngine:
             if parsed_fallback is not None:
                 parsed_fallback.limitations.append(_TRUNCATED_LIMITATION)
                 return parsed_fallback
-            if isinstance(exc, LlmLengthExhaustedError) or response.content:
-                salvaged = salvage_review_json(response.content)
+            if isinstance(exc, LlmLengthExhaustedError) or first_content:
+                salvaged = salvage_review_json(first_content)
                 if salvaged is not None:
                     state.salvaged_batches += 1
                     return salvaged[0]
             if not isinstance(exc, LlmLengthExhaustedError) and not (
-                response.content
+                first_content
             ):
                 raise
             return self._repair_single(
                 messages,
-                response.content,
+                first_content,
                 reason,
                 state,
             )
@@ -2128,6 +2152,8 @@ class ReviewEngine:
     ) -> _UnitOutcome:
         """执行单元恢复链：首次 → 加大预算重发 → 降批二分 → 抢救。
 
+        首次调用在引擎配置了 ``max_tokens`` 时显式携带，否则不传；重发
+        预算固定 ``_LENGTH_RETRY_MAX_TOKENS``，不受该配置限制。
         首次或预算重发遇 ``LlmLengthExhaustedError`` 视同空正文截断：
         首次时继续加大预算重发，重发时进入二分；重发遇上下文超长同样
         二分；重发遇普通 ``LlmError`` 时先对首次失败内容做 partialjson
@@ -2152,7 +2178,7 @@ class ReviewEngine:
             batch_context=batch_context,
         )
         try:
-            response = self.client.chat(messages)
+            response = self.client.chat(messages, max_tokens=self.max_tokens)
         except LlmError as exc:
             if isinstance(exc, LlmLengthExhaustedError):
                 response = None
