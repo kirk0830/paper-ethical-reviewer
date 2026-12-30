@@ -46,6 +46,8 @@ _REVIEW_OPTIONS = (
     "--no-vision",
     "--no-cache",
     "--batch",
+    "--export-dir",
+    "--export-in-place",
     "--config",
     "--events",
     "--base-url",
@@ -485,6 +487,120 @@ def test_review_invalid_ocr_exit_2(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 2
+
+
+def test_review_export_options_conflict_exit_2(tmp_path: Path) -> None:
+    """--export-dir 与 --export-in-place 同传时退出码为 2。"""
+    pdf = _dummy_pdf(tmp_path)
+    export_dir = tmp_path / "export"
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(pdf),
+            "--export-dir",
+            str(export_dir),
+            "--export-in-place",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "不能同时" in result.output
+
+
+def test_review_export_dir_rejects_directory_input(tmp_path: Path) -> None:
+    """--export-dir 用于目录输入时退出码为 2。"""
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "dummy.pdf").write_bytes(_factory.single_column_pdf())
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(folder),
+            "--export-dir",
+            str(tmp_path / "export"),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--export-dir" in result.output
+
+
+def test_review_export_in_place_rejects_file_input(tmp_path: Path) -> None:
+    """--export-in-place 用于文件输入时退出码为 2。"""
+    pdf = _dummy_pdf(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        ["review", str(pdf), "--export-in-place"],
+    )
+    assert result.exit_code == 2
+    assert "--export-in-place" in result.output
+
+
+def test_review_export_options_forwarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--export-dir 与 --export-in-place 按输入模式转发给 run_review。"""
+    cfg_path = _write_cfg(tmp_path)
+    pdf = _dummy_pdf(tmp_path)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "dummy.pdf").write_bytes(_factory.single_column_pdf())
+    export_dir = tmp_path / "export"
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        cli,
+        "build_llm_client",
+        lambda cfg, *, api_key_override=None: "FAKE-CLIENT",
+    )
+
+    def fake_run_review(paths: Any, **kwargs: Any) -> RunSummary:
+        captured.update(kwargs)
+        return RunSummary(
+            (
+                PaperOutcome(
+                    paper_id="pid_export",
+                    status="ok",
+                    report_dir=tmp_path / "out" / "pid_export",
+                    error=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(pdf),
+            "--config",
+            str(cfg_path),
+            "--prompt",
+            "标准",
+            "--export-dir",
+            str(export_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["export_dir"] == export_dir
+    assert captured["export_in_place"] is False
+
+    captured.clear()
+    result = runner.invoke(
+        cli.app,
+        [
+            "review",
+            str(folder),
+            "--config",
+            str(cfg_path),
+            "--prompt",
+            "标准",
+            "--export-in-place",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["export_dir"] is None
+    assert captured["export_in_place"] is True
 
 
 def test_review_env_overrides_forwarded(

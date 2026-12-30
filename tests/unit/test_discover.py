@@ -342,12 +342,20 @@ def test_directory_without_pdf_raises(tmp_path: Path) -> None:
 
 
 def test_directory_pdf_and_subdir_raises(tmp_path: Path) -> None:
-    """目录同时直接含 PDF 与子目录（混合结构）时抛出错误。"""
+    """混合结构报错并给出两种合法结构指引文案。"""
     root = tmp_path / "mixed"
     _write_pdf(root / "paper.pdf")
     _write_pdf(root / "sub" / "paper.pdf")
-    with pytest.raises(DiscoverError, match="混合"):
+    with pytest.raises(DiscoverError) as excinfo:
         discover_papers([root])
+    message = str(excinfo.value)
+    assert "目录中同时存在 PDF 与子文件夹，无法判定结构。" in message
+    assert "① 正文与 SI 平铺放在同一目录（视为一篇论文）" in message
+    assert (
+        "② 根目录下每篇论文一个子文件夹（批量审查，"
+        "子文件夹内平铺正文与 SI）" in message
+    )
+    assert str(root.resolve()) in message
 
 
 def test_multiple_directories_raise(tmp_path: Path) -> None:

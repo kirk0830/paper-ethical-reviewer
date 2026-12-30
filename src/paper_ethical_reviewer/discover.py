@@ -249,7 +249,14 @@ def _discover_directory(root: Path, batch: bool) -> list[PaperSpec]:
     pdfs = [item for item in children if _is_pdf(item)]
     subdirs = [item for item in children if item.is_dir()]
     if pdfs and subdirs:
-        raise DiscoverError(f"目录同时包含 PDF 与子目录（混合结构）: {root}")
+        raise DiscoverError(
+            "目录中同时存在 PDF 与子文件夹，无法判定结构。"
+            "请改用以下两种结构之一："
+            "① 正文与 SI 平铺放在同一目录（视为一篇论文）；"
+            "② 根目录下每篇论文一个子文件夹（批量审查，"
+            "子文件夹内平铺正文与 SI）。"
+            f"当前目录：{root}"
+        )
     if pdfs:
         if batch:
             raise DiscoverError(

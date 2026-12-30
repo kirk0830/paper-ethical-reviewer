@@ -1,6 +1,6 @@
 # TASK-048: CLI 导出参数、batch 测试夹具与文件夹报错指引
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-045、ADR-0017
 - 派发对象：`-bqiao` 子代理（后端实现）
 
@@ -45,3 +45,7 @@
 ## 交付报告格式
 
 交付 `scratch/TASK-048-delivery.md`：改动文件清单、测试新增数与 pytest 结果、事件字段最终形态（含 source_dir 结论）、假设与待决。回复 ≤ 150 字摘要。
+
+## 验收记录
+
+- [2026-12-30] 验收：通过。命令结果：ruff check ✓、ruff format ✓（88 files）、pytest 830 passed（基线 810，+20，零回归）；检查要点：混合结构新指引文案与断言一致、--export-dir/--export-in-place 互斥与类型校验退出码 2、导出命名/冲突后缀/回退链符合 ADR-0017 §4/§5、paper_started additive 增 source_name/source_dir、batch 夹具三篇齐全且生成脚本可复现、未动 desktop/。备注：pipeline 跨模块引用 discover._sanitize_name（私有名），不阻断，后续可提为公共工具。提交：<hash>

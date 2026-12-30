@@ -32,6 +32,8 @@
 | 文件夹，无直接 PDF，仅二级子文件夹含 PDF | 批处理：每个子文件夹一篇，串行循环；`--batch` 可显式强制此模式 |
 | 混合（既有 PDF 又有子文件夹）/ 更深嵌套 / 无 PDF | 报错退出 |
 
+- 混合结构报错给出可操作指引：目录中同时存在 PDF 与子文件夹时无法判定结构，提示改用两种合法结构之一——① 正文与 SI 平铺放在同一目录（视为一篇论文）；② 根目录下每篇论文一个子文件夹（批量审查，子文件夹内平铺正文与 SI）。其余 discover 报错文案不变。
+
 - PDF 内容相同（sha256 相同）自动去重。
 - paper-id = 文件夹名（或正文文件名 stem，做文件名安全化） + `_` + 正文 sha256 前 8 位。
 
@@ -108,6 +110,7 @@
 - `limitations`：因材料/工具限制未能执行的检查（如无源数据无法复算、无图像像素无法取证、无联网无法检索 PubPeer/撤稿记录），由模型如实填写。
 - `report.md`：由 `report.json` 渲染（结论 → 按严重度排序的问题及证据等级/证据/建议 → 审查局限与未完成检查 → 运行元信息）。
 - `llm_raw.txt`：模型原始返回。
+- 报告导出（ADR-0017 §4/§6，CLI 选项见 §8）：`--export-in-place`（仅目录输入）把每篇 `report.md` 副本写入其源文件夹，文件名 `paper-ethical-review-<YYYYMMDD-HHMMSS>.md`；`--export-dir DIR`（仅单文件输入）写入 DIR，文件名 `<安全化正文stem>-ethical-review-<YYYYMMDD-HHMMSS>.md`。时间戳为报告生成时刻本地时间；同名冲突追加 `-2`、`-3` 后缀；stem 安全化沿用 discover 的 `_sanitize_name`。仅导出 `report.md`，partial 报告同样导出；全批失败（无 `report.md`）不导出、不发事件。导出写入失败（只读、无权限、路径失效等）不影响留底，发 `export_fallback`，该篇仍记成功且不中断后续篇。
 
 ## 7. 配置与凭据
 
@@ -148,6 +151,7 @@ cache_dir = ""             # 空 = LOCALAPPDATA 默认
 ```
 paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
                   [--ocr auto|always|local] [--no-cache] [--batch]
+                  [--export-dir DIR | --export-in-place]
                   [--cache-dir DIR] [--cert FILE.cert]
                   [--config F] [--events -|FILE]
                   [--base-url URL --api-key KEY --model M --reasoning-effort E]
@@ -162,11 +166,12 @@ paper-review --version / --help
 ### 事件流（给 GUI）
 
 - `--events -`：stdout 仅输出 NDJSON（每行一个 JSON 进度事件），人类日志走 stderr；GUI 恒带此参数。
-- 事件：`run_started` / `paper_started` / `extract_started` / `extract_finished`(backend, cache_hit, pages) / `llm_started`(mode, attempt) / `llm_finished`(usage) / `report_written` / `paper_finished`(status) / `paper_failed`(error) / `run_finished`(ok, failed)。
+- 事件：`run_started` / `paper_started`(paper_id, source_name, source_dir, files) / `extract_started` / `extract_finished`(backend, cache_hit, pages) / `llm_started`(mode, attempt) / `llm_finished`(usage) / `report_written` / `report_exported`(paper_id, path) / `export_fallback`(paper_id, reason) / `paper_finished`(status) / `paper_failed`(error) / `run_finished`(ok, failed)。
+- 导出事件（ADR-0017 §6）在 `report_written` 之后发：导出副本写入成功发 `report_exported`（`path` 为导出文件绝对路径），失败回退发 `export_fallback`。`paper_started` 的 `source_dir` 为每篇源目录绝对路径、`source_name` 为来源名（文件夹名或正文 stem）。
 - 批次进度事件（ADR-0016）：`llm_plan`(mode, batches) / `batch_started`(index,total,document,pages) / `batch_progress`(index,total,phase,detail,...) / `batch_finished`(index,total,status,pages,issues，status∈ok|cached|salvaged|failed) / `merge_started` / `merge_finished`。`paper_failed` 在部分交付时带 `partial=true` 与 `report_dir`，且位于 `report_written` 之后。
 - stdout 强制 UTF-8（Windows 控制台默认 GBK 需处理）。
 - 取消：stdin 写入 `{"cmd":"cancel"}`；壳侧兜底 `taskkill /PID <pid> /T /F`（PyInstaller onedir 可能有子进程）。
-- 退出码：0 全部成功；1 存在篇失败；2 参数/配置错误；130 用户取消。
+- 退出码：0 全部成功；1 存在篇失败；2 参数/配置错误（含 `--export-dir` / `--export-in-place` 同传或与输入类型不匹配）；130 用户取消。
 
 ## 9. 代码结构
 

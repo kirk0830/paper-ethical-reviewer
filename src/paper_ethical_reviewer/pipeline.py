@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from paper_ethical_reviewer.config import (
 from paper_ethical_reviewer.credentials import CredentialError, get_secret
 from paper_ethical_reviewer.discover import (
     PaperSpec,
+    _sanitize_name,
     discover_papers,
 )
 from paper_ethical_reviewer.env_overrides import (
@@ -112,6 +114,91 @@ class RunSummary:
             状态不为 ``"ok"`` 的篇数。
         """
         return sum(1 for item in self.outcomes if item.status != "ok")
+
+
+_EXPORT_PREFIX = "paper-ethical-review"
+_EXPORT_TIMESTAMP_FORMAT = "%Y%m%d-%H%M%S"
+
+
+def _export_timestamp(now: datetime | None = None) -> str:
+    """把报告生成时刻格式化为导出文件名时间戳。
+
+    Args:
+        now: 时间戳基准；None 时使用当前本地时间。
+
+    Returns:
+        ``YYYYMMDD-HHMMSS`` 格式的本地时间字符串。
+    """
+    moment = now if now is not None else datetime.now()
+    return moment.strftime(_EXPORT_TIMESTAMP_FORMAT)
+
+
+def _unique_export_path(directory: Path, base_name: str) -> Path:
+    """在目标目录中返回不与既有文件冲突的导出路径。
+
+    Args:
+        directory: 导出目标目录。
+        base_name: 不含扩展名的文件名前缀。
+
+    Returns:
+        首个可用路径；同名冲突时依次追加 ``-2``、``-3`` 后缀。
+    """
+    candidate = directory / f"{base_name}.md"
+    if not candidate.exists():
+        return candidate
+    index = 2
+    while True:
+        candidate = directory / f"{base_name}-{index}.md"
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def export_report_markdown(
+    report_dir: Path,
+    paper: PaperSpec,
+    *,
+    export_dir: Path | None = None,
+    in_place: bool = False,
+    now: datetime | None = None,
+) -> Path:
+    """把留底报告中的 report.md 副本导出到指定位置。
+
+    命名与位置规则见 ADR-0017 §4：目录输入（``in_place=True``）写入
+    正文所在文件夹，文件名为 ``paper-ethical-review-<timestamp>.md``；
+    单文件输入写入 ``export_dir``，文件名为
+    ``<安全化正文stem>-ethical-review-<timestamp>.md``。
+
+    Args:
+        report_dir: 留底报告目录（须含 report.md）。
+        paper: 论文规格。
+        export_dir: 单文件输入的导出目录；``in_place`` 为 False 时必需。
+        in_place: 为 True 时写入每篇论文的源文件夹。
+        now: 时间戳基准；None 时使用当前本地时间。
+
+    Returns:
+        导出副本的绝对路径。
+
+    Raises:
+        ValueError: ``in_place`` 为 False 且未提供 ``export_dir``。
+        OSError: 读取 report.md 或写入导出副本失败。
+    """
+    timestamp = _export_timestamp(now)
+    if in_place:
+        target_dir = paper.documents[0].path.parent
+        base_name = f"{_EXPORT_PREFIX}-{timestamp}"
+    else:
+        if export_dir is None:
+            raise ValueError("单文件导出必须提供导出目录")
+        target_dir = Path(export_dir)
+        safe_stem = _sanitize_name(paper.source_name)
+        base_name = f"{safe_stem}-ethical-review-{timestamp}"
+    content = (Path(report_dir) / "report.md").read_bytes()
+    target_dir = target_dir.resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = _unique_export_path(target_dir, base_name)
+    target.write_bytes(content)
+    return target
 
 
 def _emit(emit: EventEmitter | None, event: str, **fields: Any) -> None:
@@ -634,6 +721,46 @@ def _handle_all_batches_failed(
     )
 
 
+def _emit_export_result(
+    emit: EventEmitter | None,
+    paper: PaperSpec,
+    report_dir: Path,
+    *,
+    export_dir: Path | None,
+    export_in_place: bool,
+) -> None:
+    """在报告留底成功后执行导出并发报告导出或回退事件。
+
+    Args:
+        emit: 事件发射器或 None。
+        paper: 论文规格。
+        report_dir: 留底报告目录。
+        export_dir: 单文件输入的导出目录。
+        export_in_place: 是否写入每篇论文的源文件夹。
+    """
+    try:
+        exported = export_report_markdown(
+            report_dir,
+            paper,
+            export_dir=export_dir,
+            in_place=export_in_place,
+        )
+    except (OSError, ValueError) as exc:
+        _emit(
+            emit,
+            "export_fallback",
+            paper_id=paper.paper_id,
+            reason=str(exc) or type(exc).__name__,
+        )
+    else:
+        _emit(
+            emit,
+            "report_exported",
+            paper_id=paper.paper_id,
+            path=str(exported),
+        )
+
+
 def review_paper(
     paper: PaperSpec,
     *,
@@ -650,6 +777,8 @@ def review_paper(
     forensics_cache: ForensicsCache | None = None,
     render_cache: RenderCache | None = None,
     vision_enabled: bool | None = None,
+    export_dir: Path | None = None,
+    export_in_place: bool = False,
 ) -> PaperOutcome:
     """审查单篇论文：抽取各文档、渲染页图、调用 LLM、可选取证、写出报告。
 
@@ -668,6 +797,8 @@ def review_paper(
         forensics_cache: 取证重放结果缓存；None 时取证不使用缓存。
         render_cache: 渲染 PNG 缓存；None 时使用配置的缓存根目录。
         vision_enabled: 视觉开关覆盖；None 时使用配置值。
+        export_dir: 单文件输入的导出目录；None 时不导出。
+        export_in_place: 为 True 时将 report.md 导出到源文件夹。
 
     Returns:
         成功的 PaperOutcome。
@@ -689,6 +820,8 @@ def review_paper(
         emit,
         "paper_started",
         paper_id=paper.paper_id,
+        source_name=paper.source_name,
+        source_dir=str(paper.documents[0].path.parent),
         files=[doc.path.name for doc in paper.documents],
     )
     documents: list[PaperDocument] = []
@@ -937,6 +1070,14 @@ def review_paper(
         paper_id=paper.paper_id,
         report_dir=str(report_dir),
     )
+    if export_in_place or export_dir is not None:
+        _emit_export_result(
+            emit,
+            paper,
+            report_dir,
+            export_dir=export_dir,
+            export_in_place=export_in_place,
+        )
     if meta.partial:
         failed_desc = _describe_failed_batches(meta.failed_batches)
         error = f"部分批次审查失败，未覆盖：{failed_desc}"
@@ -984,6 +1125,8 @@ def run_review(
     cancel_event: threading.Event | None = None,
     vision_enabled: bool | None = None,
     ocr_credential_overrides: Mapping[str, Any] | None = None,
+    export_dir: Path | None = None,
+    export_in_place: bool = False,
 ) -> RunSummary:
     """发现论文并串行审查，失败隔离，支持取消。
 
@@ -1002,6 +1145,8 @@ def run_review(
         cancel_event: 取消事件或 None。
         vision_enabled: 视觉开关覆盖；None 时使用配置值。
         ocr_credential_overrides: 内存 OCR 凭据/地址覆盖（如证书注入）。
+        export_dir: 单文件输入的导出目录；None 时不导出。
+        export_in_place: 为 True 时将每篇 report.md 导出到源文件夹。
 
     Returns:
         含各篇结果的 RunSummary。
@@ -1052,6 +1197,8 @@ def run_review(
                     forensics_cache=forensics_cache,
                     render_cache=render_cache,
                     vision_enabled=vision_enabled,
+                    export_dir=export_dir,
+                    export_in_place=export_in_place,
                 )
             except RunCancelled:
                 raise

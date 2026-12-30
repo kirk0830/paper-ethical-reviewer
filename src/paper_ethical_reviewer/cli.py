@@ -289,6 +289,23 @@ def review(
         bool,
         typer.Option("--batch", help="启用二级文件夹批处理模式。"),
     ] = False,
+    export_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--export-dir",
+            help="单文件输入时将 report.md 导出到该目录（仅接受文件输入）。",
+        ),
+    ] = None,
+    export_in_place: Annotated[
+        bool,
+        typer.Option(
+            "--export-in-place",
+            help=(
+                "目录输入时将 report.md 导出到每篇论文的源文件夹"
+                "（仅接受目录输入）。"
+            ),
+        ),
+    ] = False,
     cache_dir: Annotated[
         Path | None,
         typer.Option(
@@ -337,6 +354,15 @@ def review(
     """审查一篇或多篇论文并写出报告。"""
     if prompt is not None and prompt_file is not None:
         _exit_with_error("--prompt 与 --prompt-file 不能同时使用")
+    if export_dir is not None and export_in_place:
+        _exit_with_error("--export-dir 与 --export-in-place 不能同时使用")
+    input_has_dir = any(path.is_dir() for path in paths)
+    if export_dir is not None and input_has_dir:
+        _exit_with_error("--export-dir 仅接受 PDF 文件输入，不能用于目录输入")
+    if export_in_place and not input_has_dir:
+        _exit_with_error(
+            "--export-in-place 仅接受论文目录输入，不能用于文件输入"
+        )
     try:
         cfg = load_config(config)
     except ConfigError as exc:
@@ -413,6 +439,8 @@ def review(
                 emit=emitter,
                 cancel_event=cancel_event,
                 ocr_credential_overrides=ocr_overrides or None,
+                export_dir=export_dir,
+                export_in_place=export_in_place,
             )
         except RunCancelled:
             _human_echo("已取消审查。", to_stderr=to_stderr)
