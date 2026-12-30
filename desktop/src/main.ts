@@ -104,6 +104,24 @@ const certUninstallBtn = byId<HTMLButtonElement>('cert-uninstall-btn');
 const settingsTutorialLink = byId<HTMLButtonElement>(
   'settings-tutorial-link',
 );
+const settingsTablist = settingsModal.querySelector<HTMLElement>(
+  '.settings-nav',
+);
+const settingsPanelsEl = settingsModal.querySelector<HTMLDivElement>(
+  '.settings-panels',
+);
+const settingsTabs: HTMLButtonElement[] = [
+  byId<HTMLButtonElement>('settings-tab-general'),
+  byId<HTMLButtonElement>('settings-tab-model'),
+  byId<HTMLButtonElement>('settings-tab-ocr'),
+  byId<HTMLButtonElement>('settings-tab-advanced'),
+];
+const settingsPanels: HTMLDivElement[] = [
+  byId<HTMLDivElement>('settings-panel-general'),
+  byId<HTMLDivElement>('settings-panel-model'),
+  byId<HTMLDivElement>('settings-panel-ocr'),
+  byId<HTMLDivElement>('settings-panel-advanced'),
+];
 const ocrModeSelect = byId<HTMLSelectElement>('ocr-mode-select');
 const ocrProviderSelect = byId<HTMLSelectElement>('ocr-provider-select');
 const ocrFallbackSelect = byId<HTMLSelectElement>('ocr-fallback-select');
@@ -224,6 +242,7 @@ let batchCurrentPaperId = '';
 let currentSettings: Settings | null = null;
 let settingsOpener: HTMLElement | null = null;
 let certLocked = false;
+let activeSettingsTab = 0;
 
 let tutorialOpener: HTMLElement | null = null;
 let activeTutorialTab = 0;
@@ -610,7 +629,7 @@ function renderExportControls(): void {
     : '设置导出目录';
   exportDirInput.value = isDir ? '' : (settings?.export_dir ?? '');
   exportHint.textContent = isDir
-    ? '文件夹输入时将自动保存 report.md 到每篇论文所在文件夹。'
+    ? '文件夹输入时将自动保存审查报告到每篇论文所在文件夹。'
     : '仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。';
 }
 
@@ -2186,6 +2205,27 @@ async function openRetentionFolder(): Promise<void> {
   }
 }
 
+function activateSettingsTab(index: number, focus = false): void {
+  const count = settingsTabs.length;
+  const next = ((index % count) + count) % count;
+  activeSettingsTab = next;
+  settingsTabs.forEach((tab, tabIndex) => {
+    const active = tabIndex === next;
+    tab.classList.toggle('settings-tab--active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  settingsPanels.forEach((panel, panelIndex) => {
+    panel.hidden = panelIndex !== next;
+  });
+  if (settingsPanelsEl !== null) {
+    settingsPanelsEl.scrollTop = 0;
+  }
+  if (focus) {
+    settingsTabs[next].focus();
+  }
+}
+
 async function openSettings(): Promise<void> {
   if (!settingsModal.hidden) {
     return;
@@ -2204,11 +2244,12 @@ async function openSettings(): Promise<void> {
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : settingsBtn;
+    activateSettingsTab(0);
     settingsModal.hidden = false;
     if (certLocked) {
       certUninstallBtn.focus();
     } else {
-      baseUrlInput.focus();
+      settingsTabs[activeSettingsTab].focus();
     }
   } catch (error) {
     const message = errorMessage(error);
@@ -2281,6 +2322,7 @@ async function handleUninstallCertificate(): Promise<void> {
     applySettingsToModal(updated);
     showToast('证书已卸载，当前值已保留为可编辑草稿', 'success');
     appendLog('[证书] 已卸载证书，配置已解锁');
+    activateSettingsTab(1);
     baseUrlInput.focus();
   } catch (error) {
     const message = errorMessage(error);
@@ -2690,6 +2732,32 @@ function wireEvents(): void {
   settingsSaveBtn.addEventListener('click', () => {
     void saveSettings();
   });
+  settingsTabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      activateSettingsTab(index);
+    });
+  });
+  settingsTablist?.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (
+      key !== 'ArrowUp' &&
+      key !== 'ArrowDown' &&
+      key !== 'Home' &&
+      key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (key === 'Home') {
+      activateSettingsTab(0, true);
+    } else if (key === 'End') {
+      activateSettingsTab(settingsTabs.length - 1, true);
+    } else if (key === 'ArrowUp') {
+      activateSettingsTab(activeSettingsTab - 1, true);
+    } else {
+      activateSettingsTab(activeSettingsTab + 1, true);
+    }
+  });
 
   settingsModal.addEventListener('click', (event) => {
     if (event.target === settingsModal) {
@@ -2912,6 +2980,7 @@ async function init(): Promise<void> {
   copyReportBtn.innerHTML = icon('copy', 16);
   updateApiKeyToggle();
   activateTutorialTab(0);
+  activateSettingsTab(0);
   logEmpty.hidden = false;
   resetSteps('review');
   setRunning(false);

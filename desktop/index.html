@@ -83,7 +83,7 @@
                 <span class="chip-check__check"
                   ><span data-icon="check" data-icon-size="10"></span
                 ></span>
-                <span>审查完成后导出 report.md</span>
+                <span>审查完成后导出审查报告</span>
               </label>
             </div>
             <div id="export-controls" class="field" hidden>
@@ -318,7 +318,7 @@
         aria-labelledby="settings-title"
         hidden
       >
-        <div class="modal-card">
+        <div class="modal-card modal-card--settings">
           <div class="modal-header">
             <h2 id="settings-title" class="modal-title">设置</h2>
             <button
@@ -328,407 +328,494 @@
               aria-label="关闭设置"
             ></button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body settings-body">
             <div id="settings-error" class="form-error" role="alert" hidden></div>
-
-            <div class="cert-bar" aria-label="配置证书">
-              <div class="cert-bar__info">
-                <span id="cert-badge" class="cert-badge" hidden>
-                  <span data-icon="check" data-icon-size="12"></span>
-                  <span>已导入证书</span>
-                </span>
-                <span id="cert-hint" class="cert-bar__hint"
-                  >导入分发的 .cert 证书可自动完成 LLM 与 OCR 配置。</span
-                >
-              </div>
-              <div class="cert-bar__actions">
-                <button
-                  id="cert-import-btn"
-                  type="button"
-                  class="btn btn--secondary btn--sm"
-                >
-                  <span data-icon="file"></span><span>导入证书</span>
-                </button>
-                <button
-                  id="cert-uninstall-btn"
-                  type="button"
-                  class="btn btn--danger-outline btn--sm"
-                  hidden
-                >
-                  <span data-icon="ban"></span><span>卸载证书</span>
-                </button>
-              </div>
-            </div>
-            <div class="tutorial-link-row">
-              <button
-                id="settings-tutorial-link"
-                type="button"
-                class="link-btn"
+            <div class="settings-layout">
+              <nav
+                class="settings-nav"
+                role="tablist"
+                aria-label="设置分类"
+                aria-orientation="vertical"
               >
-                没有证书文件？如何配置API？
-              </button>
-            </div>
-
-            <section class="form-section">
-              <div class="section-head">
-                <h3 class="section-label">服务连接</h3>
-                <span class="section-note">当前仅支持一个供应商</span>
-              </div>
-              <div class="field">
-                <label class="field-label" for="base-url-input">Base URL</label>
-                <input
-                  id="base-url-input"
-                  class="input"
-                  type="text"
-                  placeholder="https://api.example.com/v1"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <p class="hint">
-                  OpenAI 兼容接口地址；留空则使用 CLI 配置/环境变量兜底。
-                </p>
-              </div>
-              <div class="field">
-                <label class="field-label" for="api-key-input">API Key</label>
-                <div class="input-affordance">
-                  <input
-                    id="api-key-input"
-                    class="input"
-                    type="password"
-                    placeholder="请输入 API Key"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="api-key-toggle"
-                    type="button"
-                    class="icon-btn input-affordance__btn"
-                    aria-label="显示密钥"
-                  ></button>
-                </div>
-                <p class="hint">加密保存在本机（DPAPI），不会写入日志。</p>
-              </div>
-            </section>
-
-            <section class="form-section">
-              <div class="section-head">
-                <h3 class="section-label">已添加</h3>
                 <button
-                  id="add-model-btn"
+                  id="settings-tab-general"
                   type="button"
-                  class="btn btn--secondary btn--sm"
+                  class="settings-tab settings-tab--active"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="settings-panel-general"
+                  tabindex="0"
                 >
-                  <span data-icon="plus"></span><span>添加模型</span>
+                  通用设置
                 </button>
-              </div>
-              <div class="model-table-wrap">
-                <table class="model-table" aria-label="已添加模型">
-                  <thead>
-                    <tr>
-                      <th scope="col">模型名称</th>
-                      <th scope="col">思考强度</th>
-                      <th scope="col">上下文窗口</th>
-                      <th scope="col">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="models-tbody"></tbody>
-                </table>
-              </div>
-            </section>
-
-            <section class="form-section" aria-labelledby="ocr-section-label">
-              <div class="section-head">
-                <h3 id="ocr-section-label" class="section-label">
-                  OCR 文本化
-                </h3>
-                <span class="section-note">PDF 无可用文本层时使用</span>
-              </div>
-              <div class="field">
-                <label class="field-label" for="ocr-mode-select">模式</label>
-                <select id="ocr-mode-select" class="select">
-                  <option value="auto">自动（默认）</option>
-                  <option value="always">总是使用云端 OCR</option>
-                  <option value="local">仅本地抽取，不调用云端 OCR</option>
-                </select>
-                <p class="hint">
-                  自动：优先抽取本地文本层，不达标时再走云端 OCR；仅本地适用于扫描件较少或隐私优先场景。
-                </p>
-              </div>
-              <div class="field-grid">
-                <div class="field">
-                  <label class="field-label" for="ocr-provider-select"
-                    >主供应商</label
-                  >
-                  <select id="ocr-provider-select" class="select">
-                    <option value="mineru">MinerU</option>
-                    <option value="paddleocr">PaddleOCR</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label class="field-label" for="ocr-fallback-select"
-                    >备用供应商</label
-                  >
-                  <select id="ocr-fallback-select" class="select">
-                    <option value="">不降级</option>
-                    <option value="mineru">MinerU</option>
-                    <option value="paddleocr">PaddleOCR</option>
-                  </select>
-                </div>
-              </div>
-              <div class="field">
-                <label class="field-label" for="mineru-token-input"
-                  >MinerU Token</label
-                >
-                <div class="input-affordance">
-                  <input
-                    id="mineru-token-input"
-                    class="input"
-                    type="password"
-                    placeholder="粘贴 mineru.net 创建的 API Token"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="mineru-token-toggle"
-                    type="button"
-                    class="icon-btn input-affordance__btn"
-                    aria-label="显示密钥"
-                  ></button>
-                </div>
-                <p class="hint">在 mineru.net「API 管理」创建；加密保存在本机。</p>
-              </div>
-              <div class="field">
-                <label class="field-label" for="paddle-key-input"
-                  >PaddleOCR API Key</label
-                >
-                <div class="input-affordance">
-                  <input
-                    id="paddle-key-input"
-                    class="input"
-                    type="password"
-                    placeholder="粘贴 PaddleOCR 官网/百度 AI Studio 创建的 API Key"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="paddle-key-toggle"
-                    type="button"
-                    class="icon-btn input-affordance__btn"
-                    aria-label="显示密钥"
-                  ></button>
-                </div>
-              </div>
-              <div class="advanced">
                 <button
-                  id="ocr-advanced-toggle"
+                  id="settings-tab-model"
                   type="button"
-                  class="advanced__toggle"
-                  aria-expanded="false"
-                  aria-controls="ocr-advanced-panel"
+                  class="settings-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="settings-panel-model"
+                  tabindex="-1"
                 >
-                  <span data-icon="chevron"></span><span>高级选项</span>
+                  主模型配置
                 </button>
+                <button
+                  id="settings-tab-ocr"
+                  type="button"
+                  class="settings-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="settings-panel-ocr"
+                  tabindex="-1"
+                >
+                  OCR模型配置
+                </button>
+                <button
+                  id="settings-tab-advanced"
+                  type="button"
+                  class="settings-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="settings-panel-advanced"
+                  tabindex="-1"
+                >
+                  高级审查
+                </button>
+              </nav>
+              <div class="settings-panels">
                 <div
-                  id="ocr-advanced-panel"
-                  class="advanced__panel ocr-advanced"
+                  id="settings-panel-general"
+                  class="settings-panel"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-general"
+                  tabindex="0"
+                >
+                  <div class="cert-bar" aria-label="配置证书">
+                    <div class="cert-bar__info">
+                      <span id="cert-badge" class="cert-badge" hidden>
+                        <span data-icon="check" data-icon-size="12"></span>
+                        <span>已导入证书</span>
+                      </span>
+                      <span id="cert-hint" class="cert-bar__hint"
+                        >导入分发的 .cert 证书可自动完成 LLM 与 OCR 配置。</span
+                      >
+                    </div>
+                    <div class="cert-bar__actions">
+                      <button
+                        id="cert-import-btn"
+                        type="button"
+                        class="btn btn--secondary btn--sm"
+                      >
+                        <span data-icon="file"></span><span>导入证书</span>
+                      </button>
+                      <button
+                        id="cert-uninstall-btn"
+                        type="button"
+                        class="btn btn--danger-outline btn--sm"
+                        hidden
+                      >
+                        <span data-icon="ban"></span><span>卸载证书</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="tutorial-link-row">
+                    <button
+                      id="settings-tutorial-link"
+                      type="button"
+                      class="link-btn"
+                    >
+                      没有证书文件？如何配置API？
+                    </button>
+                  </div>
+
+                  <section class="form-section" aria-labelledby="cache-section-label">
+                    <div class="section-head">
+                      <h3 id="cache-section-label" class="section-label">
+                        缓存与存储
+                      </h3>
+                      <span class="section-note">留空使用系统默认目录</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="cache-dir-input">缓存目录</label>
+                      <div class="path-input-row">
+                        <input
+                          id="cache-dir-input"
+                          class="input"
+                          type="text"
+                          placeholder="留空则使用系统默认缓存目录（%LOCALAPPDATA%\...）"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                        <button
+                          id="cache-dir-browse-btn"
+                          type="button"
+                          class="btn btn--secondary"
+                        >
+                          浏览…
+                        </button>
+                      </div>
+                      <p class="hint">
+                        缓存用于存放 OCR 文本结果、页面渲染图像和分批审查断点续跑中间文件；默认位于系统盘（C
+                        盘）用户目录，建议选择 D 盘/E
+                        盘等数据盘中的文件夹，避免占用 C
+                        盘空间。保存后对后续运行生效。
+                      </p>
+                    </div>
+                  </section>
+
+                  <section class="form-section" aria-labelledby="retention-section-label">
+                    <div class="section-head">
+                      <h3 id="retention-section-label" class="section-label">
+                        报告留底目录
+                      </h3>
+                      <span class="section-note">所有报告均自动留底</span>
+                    </div>
+                    <div class="field">
+                      <span class="field-label">留底目录</span>
+                      <div class="path-input-row">
+                        <input
+                          id="retention-dir-input"
+                          class="input"
+                          type="text"
+                          placeholder="%APPDATA%\paper-ethical-reviewer\reports"
+                          readonly
+                          aria-label="报告留底目录"
+                        />
+                        <button
+                          id="retention-open-btn"
+                          type="button"
+                          class="btn btn--secondary"
+                        >
+                          打开文件夹
+                        </button>
+                      </div>
+                      <p class="hint">
+                        所有审查报告均自动留底于此（report.md / report.json /
+                        llm_raw.txt），需要时自取。
+                      </p>
+                    </div>
+                  </section>
+                </div>
+                <div
+                  id="settings-panel-model"
+                  class="settings-panel"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-model"
+                  tabindex="0"
                   hidden
                 >
-                  <div class="field">
-                    <label class="field-label" for="paddle-url-input"
-                      >PaddleOCR 服务地址（URL）</label
-                    >
-                    <input
-                      id="paddle-url-input"
-                      class="input"
-                      type="text"
-                      placeholder="留空使用官方默认地址"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </div>
-                  <div class="field">
-                    <label class="field-label" for="paddle-model-input"
-                      >PaddleOCR 模型名</label
-                    >
-                    <input
-                      id="paddle-model-input"
-                      class="input"
-                      type="text"
-                      placeholder="留空使用官方默认模型"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </div>
-                </div>
-              </div>
-              <p class="hint">
-                MinerU 与 PaddleOCR 均为「提交→轮询→下载」型云 OCR，可互为主备；未配置备用可选「不降级」。
-              </p>
-            </section>
+                  <section class="form-section">
+                    <div class="section-head">
+                      <h3 class="section-label">服务连接</h3>
+                      <span class="section-note">当前仅支持一个供应商</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="base-url-input">Base URL</label>
+                      <input
+                        id="base-url-input"
+                        class="input"
+                        type="text"
+                        placeholder="https://api.example.com/v1"
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                      <p class="hint">
+                        OpenAI 兼容接口地址；留空则使用 CLI 配置/环境变量兜底。
+                      </p>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="api-key-input">API Key</label>
+                      <div class="input-affordance">
+                        <input
+                          id="api-key-input"
+                          class="input"
+                          type="password"
+                          placeholder="请输入 API Key"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                        <button
+                          id="api-key-toggle"
+                          type="button"
+                          class="icon-btn input-affordance__btn"
+                          aria-label="显示密钥"
+                        ></button>
+                      </div>
+                      <p class="hint">加密保存在本机（DPAPI），不会写入日志。</p>
+                    </div>
+                  </section>
 
-            <section class="form-section" aria-labelledby="vision-section-label">
-              <div class="section-head">
-                <h3 id="vision-section-label" class="section-label">
-                  视觉审查
-                </h3>
-                <span class="section-note">默认开启，模型可核查图表与图注</span>
-              </div>
-              <div class="field">
-                <span class="field-label">启用视觉审查</span>
-                <label class="chip-check">
-                  <input
-                    id="vision-enabled-input"
-                    type="checkbox"
-                    class="chip-check__input"
-                    checked
-                  />
-                  <span class="chip-check__check"
-                    ><span data-icon="check" data-icon-size="10"></span
-                  ></span>
-                  <span>开启（默认）</span>
-                </label>
-              </div>
-              <div class="field">
-                <label class="field-label" for="vision-dpi-select"
-                  >渲染 DPI</label
+                  <section class="form-section">
+                    <div class="section-head">
+                      <h3 class="section-label">已添加</h3>
+                      <button
+                        id="add-model-btn"
+                        type="button"
+                        class="btn btn--secondary btn--sm"
+                      >
+                        <span data-icon="plus"></span><span>添加模型</span>
+                      </button>
+                    </div>
+                    <div class="model-table-wrap">
+                      <table class="model-table" aria-label="已添加模型">
+                        <thead>
+                          <tr>
+                            <th scope="col">模型名称</th>
+                            <th scope="col">思考强度</th>
+                            <th scope="col">上下文窗口</th>
+                            <th scope="col">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody id="models-tbody"></tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+                <div
+                  id="settings-panel-ocr"
+                  class="settings-panel"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-ocr"
+                  tabindex="0"
+                  hidden
                 >
-                <select id="vision-dpi-select" class="select">
-                  <option value="100">100 DPI（上传体积更小）</option>
-                  <option value="150">150 DPI（默认，推荐）</option>
-                  <option value="200">200 DPI（上传体积更大）</option>
-                </select>
-                <p class="hint">
-                  开启后会将 PDF
-                  全部页面渲染为图像，与文本一并送入模型；端点拒绝图像或模型不支持视觉时自动回退纯文本审查，并在报告的审查局限中记录原因。视觉审查会显著增加输入
-                  token（22 页样本全页 @150 DPI 约 +47%）。
-                </p>
-              </div>
-            </section>
+                  <section class="form-section" aria-labelledby="ocr-section-label">
+                    <div class="section-head">
+                      <h3 id="ocr-section-label" class="section-label">
+                        OCR 文本化
+                      </h3>
+                      <span class="section-note">PDF 无可用文本层时使用</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="ocr-mode-select">模式</label>
+                      <select id="ocr-mode-select" class="select">
+                        <option value="auto">自动（默认）</option>
+                        <option value="always">总是使用云端 OCR</option>
+                        <option value="local">仅本地抽取，不调用云端 OCR</option>
+                      </select>
+                      <p class="hint">
+                        自动：优先抽取本地文本层，不达标时再走云端 OCR；仅本地适用于扫描件较少或隐私优先场景。
+                      </p>
+                    </div>
+                    <div class="field-grid">
+                      <div class="field">
+                        <label class="field-label" for="ocr-provider-select"
+                          >主供应商</label
+                        >
+                        <select id="ocr-provider-select" class="select">
+                          <option value="mineru">MinerU</option>
+                          <option value="paddleocr">PaddleOCR</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label class="field-label" for="ocr-fallback-select"
+                          >备用供应商</label
+                        >
+                        <select id="ocr-fallback-select" class="select">
+                          <option value="">不降级</option>
+                          <option value="mineru">MinerU</option>
+                          <option value="paddleocr">PaddleOCR</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mineru-token-input"
+                        >MinerU Token</label
+                      >
+                      <div class="input-affordance">
+                        <input
+                          id="mineru-token-input"
+                          class="input"
+                          type="password"
+                          placeholder="粘贴 mineru.net 创建的 API Token"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                        <button
+                          id="mineru-token-toggle"
+                          type="button"
+                          class="icon-btn input-affordance__btn"
+                          aria-label="显示密钥"
+                        ></button>
+                      </div>
+                      <p class="hint">在 mineru.net「API 管理」创建；加密保存在本机。</p>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="paddle-key-input"
+                        >PaddleOCR API Key</label
+                      >
+                      <div class="input-affordance">
+                        <input
+                          id="paddle-key-input"
+                          class="input"
+                          type="password"
+                          placeholder="粘贴 PaddleOCR 官网/百度 AI Studio 创建的 API Key"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                        <button
+                          id="paddle-key-toggle"
+                          type="button"
+                          class="icon-btn input-affordance__btn"
+                          aria-label="显示密钥"
+                        ></button>
+                      </div>
+                    </div>
+                    <div class="advanced">
+                      <button
+                        id="ocr-advanced-toggle"
+                        type="button"
+                        class="advanced__toggle"
+                        aria-expanded="false"
+                        aria-controls="ocr-advanced-panel"
+                      >
+                        <span data-icon="chevron"></span><span>高级选项</span>
+                      </button>
+                      <div
+                        id="ocr-advanced-panel"
+                        class="advanced__panel ocr-advanced"
+                        hidden
+                      >
+                        <div class="field">
+                          <label class="field-label" for="paddle-url-input"
+                            >PaddleOCR 服务地址（URL）</label
+                          >
+                          <input
+                            id="paddle-url-input"
+                            class="input"
+                            type="text"
+                            placeholder="留空使用官方默认地址"
+                            autocomplete="off"
+                            spellcheck="false"
+                          />
+                        </div>
+                        <div class="field">
+                          <label class="field-label" for="paddle-model-input"
+                            >PaddleOCR 模型名</label
+                          >
+                          <input
+                            id="paddle-model-input"
+                            class="input"
+                            type="text"
+                            placeholder="留空使用官方默认模型"
+                            autocomplete="off"
+                            spellcheck="false"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <p class="hint">
+                      MinerU 与 PaddleOCR 均为「提交→轮询→下载」型云 OCR，可互为主备；未配置备用可选「不降级」。
+                    </p>
+                  </section>
+                </div>
+                <div
+                  id="settings-panel-advanced"
+                  class="settings-panel"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-advanced"
+                  tabindex="0"
+                  hidden
+                >
+                  <section class="form-section" aria-labelledby="vision-section-label">
+                    <div class="section-head">
+                      <h3 id="vision-section-label" class="section-label">
+                        视觉审查
+                      </h3>
+                      <span class="section-note">默认开启，模型可核查图表与图注</span>
+                    </div>
+                    <div class="field">
+                      <span class="field-label">启用视觉审查</span>
+                      <label class="chip-check">
+                        <input
+                          id="vision-enabled-input"
+                          type="checkbox"
+                          class="chip-check__input"
+                          checked
+                        />
+                        <span class="chip-check__check"
+                          ><span data-icon="check" data-icon-size="10"></span
+                        ></span>
+                        <span>开启（默认）</span>
+                      </label>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="vision-dpi-select"
+                        >渲染 DPI</label
+                      >
+                      <select id="vision-dpi-select" class="select">
+                        <option value="100">100 DPI（上传体积更小）</option>
+                        <option value="150">150 DPI（默认，推荐）</option>
+                        <option value="200">200 DPI（上传体积更大）</option>
+                      </select>
+                      <p class="hint">
+                        开启后会将 PDF
+                        全部页面渲染为图像，与文本一并送入模型；端点拒绝图像或模型不支持视觉时自动回退纯文本审查，并在报告的审查局限中记录原因。视觉审查会显著增加输入
+                        token（22 页样本全页 @150 DPI 约 +47%）。
+                      </p>
+                    </div>
+                  </section>
 
-            <section class="form-section" aria-labelledby="cache-section-label">
-              <div class="section-head">
-                <h3 id="cache-section-label" class="section-label">
-                  缓存与存储
-                </h3>
-                <span class="section-note">留空使用系统默认目录</span>
-              </div>
-              <div class="field">
-                <label class="field-label" for="cache-dir-input">缓存目录</label>
-                <div class="path-input-row">
-                  <input
-                    id="cache-dir-input"
-                    class="input"
-                    type="text"
-                    placeholder="留空则使用系统默认缓存目录（%LOCALAPPDATA%\...）"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="cache-dir-browse-btn"
-                    type="button"
-                    class="btn btn--secondary"
-                  >
-                    浏览…
-                  </button>
-                </div>
-                <p class="hint">
-                  缓存用于存放 OCR 文本结果、页面渲染图像和分批审查断点续跑中间文件；默认位于系统盘（C
-                  盘）用户目录，建议选择 D 盘/E
-                  盘等数据盘中的文件夹，避免占用 C
-                  盘空间。保存后对后续运行生效。
-                </p>
-              </div>
-            </section>
-
-            <section class="form-section" aria-labelledby="retention-section-label">
-              <div class="section-head">
-                <h3 id="retention-section-label" class="section-label">
-                  报告留底目录
-                </h3>
-                <span class="section-note">所有报告均自动留底</span>
-              </div>
-              <div class="field">
-                <span class="field-label">留底目录</span>
-                <div class="path-input-row">
-                  <input
-                    id="retention-dir-input"
-                    class="input"
-                    type="text"
-                    placeholder="%APPDATA%\paper-ethical-reviewer\reports"
-                    readonly
-                    aria-label="报告留底目录"
-                  />
-                  <button
-                    id="retention-open-btn"
-                    type="button"
-                    class="btn btn--secondary"
-                  >
-                    打开文件夹
-                  </button>
-                </div>
-                <p class="hint">
-                  所有审查报告均自动留底于此（report.md / report.json /
-                  llm_raw.txt），需要时自取。
-                </p>
-              </div>
-            </section>
-
-            <section class="form-section" aria-labelledby="forensics-section-label">
-              <div class="section-head">
-                <h3 id="forensics-section-label" class="section-label">
-                  数值取证（可选）
-                </h3>
-                <span class="section-note">默认关闭，按需启用</span>
-              </div>
-              <div class="field">
-                <span class="field-label">启用数值取证</span>
-                <label class="chip-check">
-                  <input
-                    id="forensics-enabled-input"
-                    type="checkbox"
-                    class="chip-check__input"
-                  />
-                  <span class="chip-check__check"
-                    ><span data-icon="check" data-icon-size="10"></span
-                  ></span>
-                  <span>开启（默认关闭）</span>
-                </label>
-              </div>
-              <div class="field-grid">
-                <div class="field">
-                  <label class="field-label" for="forensics-vision-base-url-input"
-                    >视觉端点地址（可选）</label
-                  >
-                  <input
-                    id="forensics-vision-base-url-input"
-                    class="input"
-                    type="text"
-                    placeholder="留空回退主 LLM 端点"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="forensics-vision-model-input"
-                    >视觉模型名（可选）</label
-                  >
-                  <input
-                    id="forensics-vision-model-input"
-                    class="input"
-                    type="text"
-                    placeholder="留空回退主 LLM 模型"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
+                  <section class="form-section" aria-labelledby="forensics-section-label">
+                    <div class="section-head">
+                      <h3 id="forensics-section-label" class="section-label">
+                        数值取证（可选）
+                      </h3>
+                      <span class="section-note">默认关闭，按需启用</span>
+                    </div>
+                    <div class="field">
+                      <span class="field-label">启用数值取证</span>
+                      <label class="chip-check">
+                        <input
+                          id="forensics-enabled-input"
+                          type="checkbox"
+                          class="chip-check__input"
+                        />
+                        <span class="chip-check__check"
+                          ><span data-icon="check" data-icon-size="10"></span
+                        ></span>
+                        <span>开启（默认关闭）</span>
+                      </label>
+                    </div>
+                    <div class="field-grid">
+                      <div class="field">
+                        <label class="field-label" for="forensics-vision-base-url-input"
+                          >视觉端点地址（可选）</label
+                        >
+                        <input
+                          id="forensics-vision-base-url-input"
+                          class="input"
+                          type="text"
+                          placeholder="留空回退主 LLM 端点"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                      </div>
+                      <div class="field">
+                        <label class="field-label" for="forensics-vision-model-input"
+                          >视觉模型名（可选）</label
+                        >
+                        <input
+                          id="forensics-vision-model-input"
+                          class="input"
+                          type="text"
+                          placeholder="留空回退主 LLM 模型"
+                          autocomplete="off"
+                          spellcheck="false"
+                        />
+                      </div>
+                    </div>
+                    <p class="hint">
+                      开启后会对论文数值做 seed
+                      重放取证，证据分 A/B/C 三级（详见教程「数值取证说明」）；视觉端点仅用于光栅图兜底转录，留空则回退主
+                      LLM（需支持视觉），此处不含密钥（密钥走凭据管理器）。复现包写入
+                      reports/&lt;paper-id&gt;/forensics/。
+                    </p>
+                  </section>
                 </div>
               </div>
-              <p class="hint">
-                开启后会对论文数值做 seed
-                重放取证，证据分 A/B/C 三级（详见教程「数值取证说明」）；视觉端点仅用于光栅图兜底转录，留空则回退主
-                LLM（需支持视觉），此处不含密钥（密钥走凭据管理器）。复现包写入
-                reports/&lt;paper-id&gt;/forensics/。
-              </p>
-            </section>
+            </div>
           </div>
           <div class="modal-footer">
             <button id="settings-cancel-btn" type="button" class="btn btn--secondary">

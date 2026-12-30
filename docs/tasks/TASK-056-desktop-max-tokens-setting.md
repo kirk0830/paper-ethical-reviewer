@@ -14,7 +14,8 @@ ADR-0019 §2：主模型配置选项卡加「max_tokens（最大token输出量�
 
 1. **Rust**：Settings 增 `max_tokens: String`（默认 ""，serde(default) 迁移、validate 校验空或正整数）；session_env 经 push_non_empty 注入 `PAPER_REVIEW_LLM_MAX_TOKENS`；cargo 单测（迁移/校验/注入）。
 2. **前端**：主模型配置选项卡内 textbox，标签「max_tokens（最大token输出量）」；**旁边**帮助信息（hint 文本或 ⓘ 悬浮，含 ADR-0019 §2 四条：经典值 4096–8192、推理思考计入额度高思考建议 ≥16000（按 055 实测修订）、最大值因模型而异多数相近（引 055 实测端点上限）、留空跟随服务端默认易截断）；字段错误提示；保存持久化；mock 桥同步字段。
-3. **门禁与走查**：cargo test（基线 63 只增）、npm run build ✓；CDP 走查：输入/清空/非法值校验、保存后重开保留、帮助信息可见且数值与 055 一致；既有设置功能零回归。
+3. **文案对齐（组长验收 052 时补充）**：文件模式导出提示「仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。」改为「仅导出审查报告到指定目录；report.json / llm_raw.txt 只留底不导出。」（导出副本并非 report.md 命名，与 ADR-0018 §2 同理）。
+4. **门禁与走查**：cargo test（基线 63 只增）、npm run build ✓；CDP 走查：输入/清空/非法值校验、保存后重开保留、帮助信息可见且数值与 055 一致；既有设置功能零回归。
 4. **文档**：design.md §10 同步。
 
 ## 验收标准

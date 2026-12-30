@@ -1995,6 +1995,120 @@ select {
   margin-top: 2px;
 }
 
+/* ---------- Settings tabs (ADR-0018) ---------- */
+
+.modal-card--settings {
+  width: 1000px;
+  max-width: 94vw;
+  height: 80vh;
+}
+
+.settings-body {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.settings-body > .form-error {
+  flex: none;
+  margin: 16px 24px 0;
+}
+
+.settings-layout {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 2px;
+  width: 176px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--separator);
+  overflow-y: auto;
+}
+
+.settings-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.settings-tab:hover {
+  color: var(--text);
+  background-color: var(--canvas);
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.settings-tab--active,
+.settings-tab--active:hover {
+  color: var(--text);
+  background-color: var(--surface-tint);
+}
+
+.settings-panels {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  outline-offset: -2px;
+}
+
+@media (max-width: 760px) {
+  .modal-card--settings {
+    width: 100%;
+    max-width: 96vw;
+    height: 86vh;
+  }
+
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    width: 100%;
+    padding: 8px var(--space-3);
+    border-right: none;
+    border-bottom: 1px solid var(--separator);
+    overflow-x: auto;
+    overflow-y: visible;
+  }
+
+  .settings-tab {
+    width: auto;
+  }
+}
+
 /* ---------- About modal ---------- */
 
 .about-body {
