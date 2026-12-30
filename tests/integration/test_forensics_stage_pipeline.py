@@ -277,6 +277,7 @@ def test_disabled_by_default_zero_impact(tmp_path: Path) -> None:
         "extract_started",
         "extract_finished",
         "llm_started",
+        "llm_plan",
         "llm_finished",
         "report_written",
         "paper_finished",

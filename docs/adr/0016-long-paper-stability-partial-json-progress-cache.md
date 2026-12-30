@@ -30,6 +30,11 @@
 - `is_vision_rejection` 收紧：HTTP 413 保持拒图回退；HTTP 400 **必须**含图像相关关键词（image/vision/multimodal/图像/视觉/图片）且不包含上下文超长关键词（context length / context window / maximum context / token limit / input too long / 上下文 等）才算拒图；415/422 维持双条件判定。
 - 新增“上下文超长错误”识别（4xx 消息含上下文/token 上限特征）：归因为输入过大，进入**降批二分**，不进入拒图整篇去图重跑。
 
+补充边界裁定（组长 TASK-045 审阅明确，不改变上述顺序）：
+- `LlmLengthExhaustedError`（显式传 `max_tokens` 后遇空正文 `finish_reason=length` 由 `client` 抛出）视同“本次返回空 content 且 `finish_reason=length` 的截断”，必须在引擎层被捕获并继续后续恢复链（加大预算重发阶段遇到它 → 进入降批二分，并把首次失败响应 `last_content` 留作最后抢救输入），**不得当成普通网络 `LlmError` 直接判批次失败**。
+- 加大预算重发若遇普通 `LlmError`（如 502/超时重试耗尽，非上下文超长、非拒图）失败：先对首次失败响应 `last_content` 尝试 `partialjson` 抢救，抢救不出再判该单元失败；不盲目对普通网络错误二分。
+- 顶层批含二分后丢失子单元（`lost_pages` 非空）时，虽部分子结果参与 merge、`partial=True`，该顶层批的 `batch_finished.status` 必须发 `"failed"`（进度带显示红点表示有页缺失），而非 `"salvaged"`；`salvaged_batches` 只在 `outcome.salvaged=True`（确实发生 partialjson 抢救）时递增。
+
 ### 2.2 单个批次恢复链（顺序固定）
 
 对 map 阶段的一个批次单元（含二分产生的子批单元），按以下顺序恢复，任一步产出干净合法结果即停止：

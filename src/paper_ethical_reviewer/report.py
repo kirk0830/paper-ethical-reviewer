@@ -300,6 +300,39 @@ def _render_run_info(run: Mapping[str, Any]) -> list[str]:
             f"缓存命中={cache_hit}，页数={pages}，"
             f"质量合格={quality_ok}"
         )
+    if run.get("partial"):
+        lines.append("- 部分审查（partial）：是（存在未覆盖页）")
+    map_reduce = _as_mapping(run.get("map_reduce"))
+    if map_reduce:
+        lines.append("- 分批审查统计（map_reduce）：")
+        lines.append(
+            f"  - 计划批次={map_reduce.get('planned_batches', 0)}，"
+            f"完成批次={map_reduce.get('completed_batches', 0)}，"
+            f"缓存命中={map_reduce.get('cache_hits', 0)}，"
+            f"缓存 token={map_reduce.get('cached_tokens', 0)}，"
+            f"抢救批次={map_reduce.get('salvaged_batches', 0)}"
+        )
+        raw_failed = map_reduce.get("failed_batches")
+        failures = (
+            [item for item in raw_failed if isinstance(item, Mapping)]
+            if isinstance(raw_failed, list)
+            else []
+        )
+        if failures:
+            lines.append("  - 失败批次：")
+            for item in failures:
+                document = _text(item.get("document")) or "（未知）"
+                raw_pages = item.get("pages")
+                pages = (
+                    "、".join(str(page) for page in raw_pages)
+                    if isinstance(raw_pages, list) and raw_pages
+                    else "未知"
+                )
+                reason = _text(item.get("reason")) or "（未知）"
+                lines.append(
+                    f"    - 第 {item.get('index', '?')} 批（{document}，"
+                    f"页 {pages}）：{reason}"
+                )
     return lines
 
 
@@ -325,7 +358,18 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         else []
     )
     ordered = _sorted_issues(issues)
-    lines: list[str] = [f"# 伦理审查报告：{paper_id}", "", "## 结论", ""]
+    lines: list[str] = [f"# 伦理审查报告：{paper_id}", ""]
+    run_mapping = _as_mapping(report.get("run"))
+    if run_mapping.get("partial"):
+        lines.extend(
+            [
+                "> ⚠️ 部分审查报告：本次审查有部分批次失败，部分页未纳入"
+                "覆盖，结果存在遗漏风险。失败详情见下方“审查局限”与运行"
+                "元信息。",
+                "",
+            ]
+        )
+    lines.extend(["## 结论", ""])
     lines.append(f"- 风险等级（risk_level）：{risk or '未知'}（{risk_label}）")
     lines.append(f"- 总结：{summary}")
     lines.extend(["", "## 问题", ""])
@@ -349,5 +393,5 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             lines.append(f"- {item}")
         lines.append("")
     lines.extend(["## 运行信息", ""])
-    lines.extend(_render_run_info(_as_mapping(report.get("run"))))
+    lines.extend(_render_run_info(run_mapping))
     return "\n".join(lines).rstrip("\n") + "\n"

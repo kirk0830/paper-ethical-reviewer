@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 import tomli_w
 import typer
@@ -47,6 +47,7 @@ from paper_ethical_reviewer.llm import LlmError, PromptError, load_prompt
 from paper_ethical_reviewer.pipeline import (
     RunCancelled,
     RunSummary,
+    apply_certificate_config,
     build_cloud_extractors,
     build_llm_client,
     cloud_order,
@@ -230,6 +231,12 @@ def _print_summary(summary: RunSummary, *, to_stderr: bool) -> None:
                 f"[成功] {outcome.paper_id} -> {outcome.report_dir}",
                 to_stderr=to_stderr,
             )
+        elif outcome.report_dir is not None:
+            _human_echo(
+                f"[部分完成] {outcome.paper_id}（存在未覆盖页，详见报告）"
+                f"-> {outcome.report_dir}（{outcome.error}）",
+                to_stderr=to_stderr,
+            )
         else:
             _human_echo(
                 f"[失败] {outcome.paper_id}: {outcome.error}",
@@ -282,6 +289,26 @@ def review(
         bool,
         typer.Option("--batch", help="启用二级文件夹批处理模式。"),
     ] = False,
+    cache_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--cache-dir",
+            help=(
+                "覆盖缓存根目录（优先于 PAPER_REVIEW_CACHE 与 "
+                "config paths.cache_dir）。"
+            ),
+        ),
+    ] = None,
+    cert_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--cert",
+            help=(
+                "便携证书 .cert 路径，直接注入证书内 LLM/OCR 配置与凭据"
+                "（仅本次运行）。"
+            ),
+        ),
+    ] = None,
     config: ConfigOption = None,
     events: Annotated[
         str | None,
@@ -315,6 +342,19 @@ def review(
     except ConfigError as exc:
         _exit_with_error(str(exc))
     cfg = apply_env_overrides(cfg)
+    cert_api_key: str | None = None
+    ocr_overrides: dict[str, Any] = {}
+    if cert_file is not None:
+        try:
+            payload = decrypt_payload(cert_file.read_bytes())
+        except (CertificateError, OSError) as exc:
+            _exit_with_error(f"读取证书失败：{exc}")
+        cfg, cert_overrides = apply_certificate_config(cfg, payload)
+        raw_key = cert_overrides.get("api_key")
+        cert_api_key = raw_key if isinstance(raw_key, str) else None
+        raw_ocr = cert_overrides.get("ocr_credentials")
+        if isinstance(raw_ocr, dict):
+            ocr_overrides = dict(raw_ocr)
     if base_url is not None:
         cfg.llm.base_url = base_url
     if model is not None:
@@ -329,6 +369,9 @@ def review(
         cfg.forensics.enabled = forensics
     if vision is not None:
         cfg.vision.enabled = vision
+    if cache_dir is not None and str(cache_dir).strip():
+        cfg.paths.cache_dir = str(cache_dir)
+    effective_api_key = api_key if api_key is not None else cert_api_key
     try:
         prompt_text = load_prompt(
             prompt_text=prompt,
@@ -337,7 +380,7 @@ def review(
     except PromptError as exc:
         _exit_with_error(str(exc))
     try:
-        client = build_llm_client(cfg, api_key_override=api_key)
+        client = build_llm_client(cfg, api_key_override=effective_api_key)
     except ConfigError as exc:
         _exit_with_error(str(exc))
     try:
@@ -369,6 +412,7 @@ def review(
                 batch=batch,
                 emit=emitter,
                 cancel_event=cancel_event,
+                ocr_credential_overrides=ocr_overrides or None,
             )
         except RunCancelled:
             _human_echo("已取消审查。", to_stderr=to_stderr)
@@ -398,6 +442,16 @@ def extract(
         bool,
         typer.Option("--no-cache", help="忽略抽取缓存强制重抽。"),
     ] = False,
+    cache_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--cache-dir",
+            help=(
+                "覆盖缓存根目录（优先于 PAPER_REVIEW_CACHE 与 "
+                "config paths.cache_dir）。"
+            ),
+        ),
+    ] = None,
     config: ConfigOption = None,
 ) -> None:
     """调试：对单个 PDF 运行文本抽取并输出 Markdown。"""
@@ -405,6 +459,8 @@ def extract(
         cfg = apply_env_overrides(load_config(config))
     except ConfigError as exc:
         _exit_with_error(str(exc))
+    if cache_dir is not None and str(cache_dir).strip():
+        cfg.paths.cache_dir = str(cache_dir)
     if not pdf.is_file() or pdf.suffix.lower() != ".pdf":
         _exit_with_error(f"输入必须为存在的 PDF 文件：{pdf}")
     mode = ocr if ocr is not None else cfg.ocr.mode

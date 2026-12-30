@@ -393,6 +393,7 @@ def test_event_sequence_and_ndjson(tmp_path: Path) -> None:
         "extract_started",
         "extract_finished",
         "llm_started",
+        "llm_plan",
         "llm_finished",
         "report_written",
         "paper_finished",
@@ -411,6 +412,11 @@ def test_event_sequence_and_ndjson(tmp_path: Path) -> None:
     assert by_name["extract_finished"]["pages"] == 1
     assert by_name["extract_finished"]["quality_ok"] is True
     assert by_name["llm_started"]["model"] == "test-model"
+    assert by_name["llm_plan"] == {
+        "event": "llm_plan",
+        "mode": "single",
+        "batches": 0,
+    }
     assert by_name["llm_finished"] == {
         "event": "llm_finished",
         "mode": "single",

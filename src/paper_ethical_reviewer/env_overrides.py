@@ -14,6 +14,8 @@ ENV_LLM_MODEL = "PAPER_REVIEW_LLM_MODEL"
 ENV_LLM_REASONING_EFFORT = "PAPER_REVIEW_LLM_REASONING_EFFORT"
 ENV_LLM_CONTEXT_WINDOW = "PAPER_REVIEW_LLM_CONTEXT_WINDOW"
 
+ENV_CACHE_DIR = "PAPER_REVIEW_CACHE"
+
 ENV_OCR_MODE = "PAPER_REVIEW_OCR_MODE"
 ENV_OCR_CLOUD_PROVIDER = "PAPER_REVIEW_OCR_CLOUD_PROVIDER"
 ENV_OCR_FALLBACK_PROVIDER = "PAPER_REVIEW_OCR_FALLBACK_PROVIDER"
@@ -124,6 +126,9 @@ def apply_env_overrides(
     _apply_ocr_overrides(data["ocr"], source)
     _apply_forensics_overrides(data["forensics"], source)
     _apply_vision_overrides(data["vision"], source)
+    cache_dir = _non_empty(source, ENV_CACHE_DIR)
+    if cache_dir is not None:
+        data["paths"]["cache_dir"] = cache_dir
     return AppConfig.model_validate(data)
 
 

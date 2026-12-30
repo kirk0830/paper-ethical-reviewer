@@ -492,8 +492,8 @@ def test_finish_length_empty_retries_once_with_larger_budget() -> None:
     assert sleeps == []
 
 
-def test_finish_length_empty_twice_raises_llm_error() -> None:
-    """重试一次仍 finish=length 空正文时抛出 LlmError。"""
+def test_finish_length_empty_with_explicit_max_tokens_raises_once() -> None:
+    """显式传入 max_tokens 且空正文 finish=length 时不自动翻倍重试。"""
     body = {
         "choices": [
             {
@@ -507,8 +507,8 @@ def test_finish_length_empty_twice_raises_llm_error() -> None:
     )
     with pytest.raises(LlmError):
         client.chat(_MESSAGES, max_tokens=3000)
-    assert len(requests) == 2
-    assert _json_body(requests[1])["max_tokens"] >= 6000
+    assert len(requests) == 1
+    assert _json_body(requests[0])["max_tokens"] == 3000
 
 
 def test_finish_length_with_content_is_accepted() -> None:

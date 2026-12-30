@@ -11,6 +11,7 @@ paper-ethical-reviewer = { path = ".", editable = true }
 cryptography = "*"
 numpy = "*"
 openpyxl = "*"
+partialjson = ">=1.2,<2"
 
 [feature.dev.dependencies]
 pytest = "*"

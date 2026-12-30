@@ -276,8 +276,8 @@ def test_single_success_with_fenced_json() -> None:
     assert "## 审查标准\n审查标准" in bodies[0]["messages"][1]["content"]
 
 
-def test_single_parse_failure_repairs_and_succeeds() -> None:
-    """单次解析失败后追加纠错消息重试成功。"""
+def test_single_parse_failure_retries_with_budget_and_succeeds() -> None:
+    """单次解析失败后以原始消息 + 加大预算重发一次成功（不追加坏输出）。"""
     valid = _result_json(risk="high", summary="修复后结论")
     contents = ["这不是 JSON", valid]
     bodies: list[dict[str, Any]] = []
@@ -297,19 +297,12 @@ def test_single_parse_failure_repairs_and_succeeds() -> None:
     assert meta.usage.completion_tokens == 10
     assert meta.raw_outputs == ("这不是 JSON", valid)
     assert len(bodies) == 2
-    repair_messages = bodies[1]["messages"]
-    assert len(repair_messages) == 4
-    assert repair_messages[2] == {
-        "role": "assistant",
-        "content": "这不是 JSON",
-    }
-    assert repair_messages[3]["role"] == "user"
-    repair_text = repair_messages[3]["content"]
-    assert "上面的输出无法解析为合法 JSON" in repair_text
-    assert "原因：" in repair_text
-    assert "请只输出符合要求的 JSON 对象。" in repair_text
-    assert "顶层必须包含 verdict、issues、limitations" in repair_text
-    assert "不得嵌套在 verdict 内" in repair_text
+    assert bodies[1]["max_tokens"] == 16000
+    assert bodies[1]["messages"] == bodies[0]["messages"]
+    assert all(
+        message.get("content") != "这不是 JSON"
+        for message in bodies[1]["messages"]
+    )
 
 
 def test_parse_review_json_rejects_nested_issues_limitations() -> None:
@@ -354,8 +347,8 @@ def test_single_nested_payload_repairs_and_preserves_fields() -> None:
 
 
 def test_single_repair_still_fails_raises() -> None:
-    """修复重试仍失败抛出 ReviewParseError。"""
-    contents = ["坏输出一", "坏输出二"]
+    """加大预算重发、抢救与修复重试均失败时抛出 ReviewParseError。"""
+    contents = ["坏输出一", "坏输出二", "坏输出三"]
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _response(contents.pop(0))

@@ -27,6 +27,7 @@ a = Analysis(
     hiddenimports=[
         "keyring.backends.Windows",
         "keyring.backends.fail",
+        "partialjson",
     ],
     hookspath=[],
     hooksconfig={},

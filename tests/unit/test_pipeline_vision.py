@@ -10,9 +10,18 @@ from paper_ethical_reviewer.pipeline import (
 
 
 def test_is_vision_rejection_statuses_400_413() -> None:
-    """HTTP 400 与 413 视为可回退拒图。"""
-    assert is_vision_rejection(LlmError("bad request", status_code=400))
+    """HTTP 413 直接视为拒图；400 需含图像关键词且无上下文/格式词。"""
+    assert not is_vision_rejection(LlmError("bad request", status_code=400))
+    assert is_vision_rejection(
+        LlmError("image_url unsupported", status_code=400)
+    )
     assert is_vision_rejection(LlmError("payload too large", status_code=413))
+    assert not is_vision_rejection(
+        LlmError("context length exceeded", status_code=400)
+    )
+    assert not is_vision_rejection(
+        LlmError("image with response_format invalid", status_code=400)
+    )
 
 
 def test_is_vision_rejection_by_message_hints() -> None:

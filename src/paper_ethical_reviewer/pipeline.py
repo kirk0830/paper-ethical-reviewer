@@ -37,12 +37,23 @@ from paper_ethical_reviewer.extract.service import extract_pdf
 from paper_ethical_reviewer.forensics.cache import ForensicsCache
 from paper_ethical_reviewer.forensics.stage import run_forensics_stage
 from paper_ethical_reviewer.llm import (
+    AllBatchesFailedError,
     LlmClient,
     LlmError,
     PaperDocument,
+    ReviewCancelled,
     ReviewEngine,
     ReviewResult,
     prompt_sha256,
+)
+from paper_ethical_reviewer.llm.review import (
+    _format_page_ranges,
+)
+from paper_ethical_reviewer.llm.review import (
+    is_context_limit_error as is_context_limit_error,
+)
+from paper_ethical_reviewer.llm.review import (
+    is_vision_rejection as is_vision_rejection,
 )
 from paper_ethical_reviewer.render import (
     PageImage,
@@ -204,34 +215,167 @@ def build_llm_client(
     )
 
 
-def build_cloud_extractors(cfg: AppConfig) -> dict[str, Extractor]:
+def build_cloud_extractors(
+    cfg: AppConfig,
+    *,
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Extractor]:
     """按可用凭据构造云端 OCR 抽取器映射。
 
-    凭据与 PaddleOCR 地址/模型优先读取会话环境变量覆盖
-    （``PAPER_REVIEW_OCR_*``），缺失时回退到凭据管理器与服务商环境变量。
+    凭据与 PaddleOCR 地址/模型按 内存覆盖 > 会话环境变量覆盖
+    （``PAPER_REVIEW_OCR_*``）> 凭据管理器与服务商环境变量 的优先级读取。
 
     Args:
         cfg: 应用配置（当前未使用，保留扩展位置）。
+        overrides: 内存凭据/地址覆盖（如证书注入），键为
+            ``mineru_token`` / ``paddleocr_api_key`` / ``paddleocr_url``
+            / ``paddleocr_model``，非空时优先。
 
     Returns:
         后端名到抽取器的映射；缺少凭据的后端不创建。
     """
+    source = overrides or {}
+
+    def pick(key: str, env_value: str | None) -> str | None:
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return env_value
+
     extractors: dict[str, Extractor] = {}
-    mineru_token = ocr_mineru_token_from_env() or _safe_secret(
-        "ocr.mineru.token"
-    )
+    mineru_token = pick(
+        "mineru_token",
+        ocr_mineru_token_from_env(),
+    ) or _safe_secret("ocr.mineru.token")
     if mineru_token:
         extractors["mineru"] = MinerUApiExtractor(mineru_token)
-    paddle_key = ocr_paddleocr_api_key_from_env() or _safe_secret(
-        "ocr.paddleocr.api_key"
-    )
+    paddle_key = pick(
+        "paddleocr_api_key",
+        ocr_paddleocr_api_key_from_env(),
+    ) or _safe_secret("ocr.paddleocr.api_key")
     if paddle_key:
+        paddle_url = pick("paddleocr_url", ocr_paddleocr_url_from_env())
+        paddle_model = pick(
+            "paddleocr_model",
+            ocr_paddleocr_model_from_env(),
+        )
         extractors["paddleocr"] = PaddleOcrApiExtractor(
             paddle_key,
-            job_url=ocr_paddleocr_url_from_env(),
-            model=ocr_paddleocr_model_from_env(),
+            job_url=paddle_url,
+            model=paddle_model,
         )
     return extractors
+
+
+def _parse_context_window_label(value: Any) -> int | None:
+    """把证书中的上下文窗口标签解析为整数。
+
+    Args:
+        value: 如 ``"200K"`` / ``"400K"`` / ``"1M"`` / ``"128000"``。
+
+    Returns:
+        正整数 token 数；空串或非法值返回 None。
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().upper().replace(" ", "")
+    if not text:
+        return None
+    multipliers = {"K": 1000, "M": 1000000}
+    suffix = text[-1]
+    try:
+        if suffix in multipliers:
+            number = int(text[:-1])
+            return number * multipliers[suffix]
+        number = int(text)
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def apply_certificate_config(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+) -> tuple[AppConfig, dict[str, Any]]:
+    """把证书载荷中的非空 LLM/OCR 配置应用到配置副本。
+
+    空字符串或非法值不覆盖既有配置；密钥仅通过返回的 overrides 在内存中
+    传递，不写环境变量、不落盘、不打印。
+
+    Args:
+        cfg: 原始应用配置（不被修改）。
+        payload: 已解密的证书载荷字典。
+
+    Returns:
+        元组 ``(更新后的配置, overrides)``；overrides 含 ``api_key`` 与
+        ``ocr_credentials`` 两个键。
+    """
+    updated = cfg.model_copy(deep=True)
+    overrides: dict[str, Any] = {
+        "api_key": None,
+        "ocr_credentials": {},
+    }
+    llm_raw = payload.get("llm")
+    llm = llm_raw if isinstance(llm_raw, Mapping) else {}
+    base_url = _cert_text(llm.get("base_url"))
+    if base_url:
+        updated.llm.base_url = base_url
+    api_key = _cert_text(llm.get("api_key"))
+    if api_key:
+        overrides["api_key"] = api_key
+    model = _cert_text(llm.get("selected_model"))
+    if model:
+        updated.llm.model = model
+    effort = _cert_text(llm.get("selected_effort"))
+    if effort:
+        updated.llm.reasoning_effort = effort
+    context_window = _parse_context_window_label(
+        llm.get("selected_context_window")
+    )
+    if context_window is not None:
+        updated.llm.context_window = context_window
+    ocr_raw = payload.get("ocr")
+    ocr = ocr_raw if isinstance(ocr_raw, Mapping) else {}
+    mode = _cert_text(ocr.get("mode"))
+    if mode in ("auto", "always", "local"):
+        updated.ocr.mode = mode
+    provider = _cert_text(ocr.get("cloud_provider"))
+    if provider in ("mineru", "paddleocr"):
+        updated.ocr.cloud_provider = provider
+    fallback = _cert_text(ocr.get("fallback_provider"))
+    if fallback in ("mineru", "paddleocr"):
+        updated.ocr.fallback_provider = fallback
+    credential_overrides: dict[str, Any] = {}
+    mineru_raw = ocr.get("mineru")
+    mineru = mineru_raw if isinstance(mineru_raw, Mapping) else {}
+    mineru_token = _cert_text(mineru.get("token"))
+    if mineru_token:
+        credential_overrides["mineru_token"] = mineru_token
+    paddle_raw = ocr.get("paddleocr")
+    paddle = paddle_raw if isinstance(paddle_raw, Mapping) else {}
+    paddle_key = _cert_text(paddle.get("api_key"))
+    if paddle_key:
+        credential_overrides["paddleocr_api_key"] = paddle_key
+    paddle_url = _cert_text(paddle.get("url"))
+    if paddle_url:
+        credential_overrides["paddleocr_url"] = paddle_url
+    paddle_model = _cert_text(paddle.get("model"))
+    if paddle_model:
+        credential_overrides["paddleocr_model"] = paddle_model
+    overrides["ocr_credentials"] = credential_overrides
+    return updated, overrides
+
+
+def _cert_text(value: Any) -> str:
+    """把证书字段安全转为去空白字符串。
+
+    Args:
+        value: 原始字段值。
+
+    Returns:
+        去空白字符串；非字符串返回空串。
+    """
+    return value.strip() if isinstance(value, str) else ""
 
 
 def cloud_order(cfg: AppConfig) -> list[str]:
@@ -342,51 +486,6 @@ def _run_forensics(
     )
 
 
-_VISION_REJECTION_STATUSES = frozenset({400, 413})
-_VISION_MESSAGE_STATUSES = frozenset({415, 422})
-_VISION_IMAGE_HINTS = (
-    "image",
-    "vision",
-    "multimodal",
-    "图像",
-    "视觉",
-    "图片",
-)
-_VISION_UNSUPPORTED_HINTS = (
-    "not support",
-    "unsupported",
-    "does not support",
-    "不支持",
-    "invalid image",
-    "image_url",
-    "image or video",
-)
-
-
-def is_vision_rejection(error: Exception) -> bool:
-    """判断 LLM 错误是否属于可回退的端点拒图（400/413/模型不支持）。
-
-    状态码 400/413 直接视为拒图；其他 4xx 或网络错误仅在错误消息同时
-    包含图像相关词与不支持/无效特征时视为拒图，避免把认证或限流错误
-    误判为拒图。
-
-    Args:
-        error: LLM 调用抛出的异常。
-
-    Returns:
-        属于可回退的拒图错误时返回 True。
-    """
-    status = getattr(error, "status_code", None)
-    if status in _VISION_REJECTION_STATUSES:
-        return True
-    if status is not None and status not in _VISION_MESSAGE_STATUSES:
-        return False
-    message = str(error).lower()
-    if not any(hint in message for hint in _VISION_IMAGE_HINTS):
-        return False
-    return any(hint in message for hint in _VISION_UNSUPPORTED_HINTS)
-
-
 def _vision_fallback_limitation(error: Exception) -> str:
     """生成自动回退纯文本时写入 limitations 的说明。
 
@@ -435,6 +534,104 @@ def _load_page_images(
     images = render_pdf_pages(pdf_path, dpi=dpi)
     render_cache.put(pdf_sha256, images=images)
     return images, False
+
+
+def _describe_failed_batches(
+    failed_batches: Sequence[Mapping[str, object]],
+) -> str:
+    """把失败批次摘要格式化为页集描述文本。
+
+    Args:
+        failed_batches: 含 index/document/pages/reason 的摘要列表。
+
+    Returns:
+        形如 ``main.pdf 第 9–16 页、main.pdf 第 17 页`` 的描述。
+    """
+    entries: list[str] = []
+    for item in failed_batches:
+        document = str(item.get("document") or "未知文档")
+        raw_pages = item.get("pages")
+        pages: list[int] = []
+        if isinstance(raw_pages, (list, tuple)):
+            pages = [page for page in raw_pages if isinstance(page, int)]
+        page_desc = (
+            f"第 {_format_page_ranges(pages)} 页" if pages else "页集未知"
+        )
+        entries.append(f"{document} {page_desc}")
+    return "、".join(entries)
+
+
+def _write_llm_raw_fallback(
+    output_dir: Path,
+    paper_id: str,
+    raw_outputs: Sequence[str],
+) -> Path:
+    """在整篇全部批次失败时仅写出 ``llm_raw.txt`` 供排查。
+
+    Args:
+        output_dir: 报告根目录。
+        paper_id: 论文标识。
+        raw_outputs: 累计的模型原始返回。
+
+    Returns:
+        写出的 ``llm_raw.txt`` 路径。
+    """
+    report_dir = Path(output_dir) / paper_id
+    report_dir.mkdir(parents=True, exist_ok=True)
+    path = report_dir / "llm_raw.txt"
+    path.write_text(
+        "\n\n".join(raw_outputs),
+        encoding="utf-8",
+        newline="",
+    )
+    return path
+
+
+def _handle_all_batches_failed(
+    paper: PaperSpec,
+    *,
+    exc: AllBatchesFailedError,
+    output_dir: Path,
+    emit: EventEmitter | None,
+) -> PaperOutcome:
+    """处理 map-reduce 全部批次失败：落盘 llm_raw 并发失败事件。
+
+    Args:
+        paper: 论文规格。
+        exc: 全批失败异常（携带 raw_outputs 与 usage）。
+        output_dir: 报告根目录。
+        emit: 事件发射器或 None。
+
+    Returns:
+        失败的 PaperOutcome（report_dir 为 None）。
+    """
+    try:
+        _write_llm_raw_fallback(output_dir, paper.paper_id, exc.raw_outputs)
+    except OSError:
+        pass
+    _emit(
+        emit,
+        "llm_finished",
+        mode="map-reduce",
+        calls=exc.calls,
+        prompt_tokens=exc.usage.prompt_tokens,
+        completion_tokens=exc.usage.completion_tokens,
+        duration_s=round(exc.duration_s, 3),
+    )
+    error = str(exc) or "全部批次审查失败"
+    _emit(
+        emit,
+        "paper_failed",
+        paper_id=paper.paper_id,
+        error=error,
+        partial=False,
+    )
+    return PaperOutcome(
+        paper_id=paper.paper_id,
+        status="failed",
+        report_dir=None,
+        error=error,
+    )
 
 
 def review_paper(
@@ -579,16 +776,38 @@ def review_paper(
         backend_by_file[filename] = outcome.backend
         _check_cancel(cancel_event)
     _emit(emit, "llm_started", model=cfg.llm.model)
+    cache_root_path = effective_cache_root(cfg)
     engine = ReviewEngine(
         llm_client,
         context_window=cfg.llm.context_window,
         max_images_per_request=cfg.vision.max_images_per_request,
         vision_dpi=cfg.vision.dpi,
+        checkpoint_dir=cache_root_path / "review_batches",
+        no_cache=no_cache,
+        on_event=(
+            (lambda name, fields: _emit(emit, name, **fields))
+            if emit is not None
+            else None
+        ),
+        should_cancel=(
+            (lambda: cancel_event is not None and cancel_event.is_set())
+            if cancel_event is not None
+            else None
+        ),
     )
     started = time.perf_counter()
     fallback_limitation: str | None = None
     try:
         review_result, meta = engine.review(prompt, documents)
+    except ReviewCancelled as exc:
+        raise RunCancelled() from exc
+    except AllBatchesFailedError as exc:
+        return _handle_all_batches_failed(
+            paper,
+            exc=exc,
+            output_dir=output_dir,
+            emit=emit,
+        )
     except LlmError as exc:
         if not (
             use_vision
@@ -605,7 +824,17 @@ def review_paper(
             )
             for doc in documents
         ]
-        review_result, meta = engine.review(prompt, text_documents)
+        try:
+            review_result, meta = engine.review(prompt, text_documents)
+        except ReviewCancelled as cancel_exc:
+            raise RunCancelled() from cancel_exc
+        except AllBatchesFailedError as fail_exc:
+            return _handle_all_batches_failed(
+                paper,
+                exc=fail_exc,
+                output_dir=output_dir,
+                emit=emit,
+            )
         review_result.limitations.append(fallback_limitation)
     duration_s = time.perf_counter() - started
     _check_cancel(cancel_event)
@@ -628,6 +857,7 @@ def review_paper(
         },
         "duration_s": round(duration_s, 3),
         "extraction": extraction_meta,
+        "partial": bool(meta.partial),
     }
     if use_vision:
         vision_meta: dict[str, Any] = {
@@ -653,7 +883,31 @@ def review_paper(
             ],
             "global_context_chars": meta.global_context_chars,
             "slice_version": "task043-global-context-v1",
+            "planned_batches": meta.planned_batches,
+            "completed_batches": meta.completed_batches,
+            "cache_hits": meta.cache_hits,
+            "cached_tokens": meta.cached_tokens,
+            "salvaged_batches": meta.salvaged_batches,
+            "failed_batches": [
+                {
+                    "index": item.get("index"),
+                    "document": item.get("document"),
+                    "pages": list(item.get("pages", [])),  # type: ignore[arg-type]
+                    "reason": item.get("reason"),
+                }
+                for item in meta.failed_batches
+            ],
         }
+    elif meta.salvaged_batches:
+        run_meta["salvaged_batches"] = meta.salvaged_batches
+    if meta.partial:
+        failed_desc = _describe_failed_batches(meta.failed_batches)
+        limitation = (
+            f"部分批次审查失败，以下页集未纳入合并：{failed_desc}，"
+            "结果可能遗漏相关问题。"
+        )
+        if limitation not in review_result.limitations:
+            review_result.limitations.append(limitation)
     if cfg.forensics.enabled:
         _run_forensics(
             paper,
@@ -683,6 +937,23 @@ def review_paper(
         paper_id=paper.paper_id,
         report_dir=str(report_dir),
     )
+    if meta.partial:
+        failed_desc = _describe_failed_batches(meta.failed_batches)
+        error = f"部分批次审查失败，未覆盖：{failed_desc}"
+        _emit(
+            emit,
+            "paper_failed",
+            paper_id=paper.paper_id,
+            error=error,
+            partial=True,
+            report_dir=str(report_dir),
+        )
+        return PaperOutcome(
+            paper_id=paper.paper_id,
+            status="failed",
+            report_dir=report_dir,
+            error=error,
+        )
     _emit(
         emit,
         "paper_finished",
@@ -712,6 +983,7 @@ def run_review(
     emit: EventEmitter | None = None,
     cancel_event: threading.Event | None = None,
     vision_enabled: bool | None = None,
+    ocr_credential_overrides: Mapping[str, Any] | None = None,
 ) -> RunSummary:
     """发现论文并串行审查，失败隔离，支持取消。
 
@@ -729,6 +1001,7 @@ def run_review(
         emit: 事件发射器或 None。
         cancel_event: 取消事件或 None。
         vision_enabled: 视觉开关覆盖；None 时使用配置值。
+        ocr_credential_overrides: 内存 OCR 凭据/地址覆盖（如证书注入）。
 
     Returns:
         含各篇结果的 RunSummary。
@@ -742,7 +1015,12 @@ def run_review(
     if llm_client is None:
         llm_client = build_llm_client(cfg)
     if cloud_extractors is None:
-        cloud_extractors = build_cloud_extractors(cfg)
+        cloud_extractors = build_cloud_extractors(
+            cfg,
+            overrides=ocr_credential_overrides,
+        )
+    run_cfg = cfg.model_copy(deep=True)
+    run_cfg.paths.cache_dir = str(cache_root)
     cache = ExtractCache(cache_root)
     forensics_cache = ForensicsCache(cache_root)
     render_cache = RenderCache(cache_root)
@@ -761,7 +1039,7 @@ def run_review(
             try:
                 outcome = review_paper(
                     paper,
-                    cfg=cfg,
+                    cfg=run_cfg,
                     prompt=prompt,
                     output_dir=output_dir,
                     cache=cache,

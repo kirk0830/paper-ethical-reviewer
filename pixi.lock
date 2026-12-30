@@ -53,6 +53,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/55/0d/2169574afa94e34f477ceba1e739ae508ddc920b8a54c9e8fa6427054fda/annotated_types-0.9.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/5d/57/3c4b1c6f2e0cc29ba023802458ea3d2a996f87085559e4a5f2192d549532/more_itertools-11.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/60/8c/2561f82c9d10457a95b460c472c207849fe73602d8a0103876cf5ab4c0c8/partialjson-1.2.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/65/9d/666343e8bf3c1540f82e3a7bd1d3a844746e6827889c9b0a68561795e933/pydantic_core-2.50.5-cp312-cp312-win_amd64.whl
       - pypi: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/7d/4b/999373355238e75063445b3ac917c03047a4e9ced0e9d470180553a0c250/pyinstaller_hooks_contrib-2026.11-py3-none-any.whl
@@ -499,6 +500,7 @@ packages:
   - cryptography
   - numpy
   - openpyxl
+  - partialjson>=1.2,<2
   requires_python: '>=3.12'
 - pypi: https://files.pythonhosted.org/packages/02/36/ecc85bc96c273dc8a11273ed4782272975e6338d4a3e9228621175edf0e3/jaraco_functools-4.6.0-py3-none-any.whl
   name: jaraco-functools
@@ -624,6 +626,13 @@ packages:
   version: 0.0.7
   sha256: 6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6
   requires_python: '>=3.11'
+- pypi: https://files.pythonhosted.org/packages/60/8c/2561f82c9d10457a95b460c472c207849fe73602d8a0103876cf5ab4c0c8/partialjson-1.2.2-py3-none-any.whl
+  name: partialjson
+  version: 1.2.2
+  sha256: 1c9735b54c17b414ec0dca3a61f5a40894eac4447133f782e01eef2883756fe7
+  requires_dist:
+  - json5 ; extra == 'json5'
+  requires_python: '>=3.8'
 - pypi: https://files.pythonhosted.org/packages/65/9d/666343e8bf3c1540f82e3a7bd1d3a844746e6827889c9b0a68561795e933/pydantic_core-2.50.5-cp312-cp312-win_amd64.whl
   name: pydantic-core
   version: 2.50.5

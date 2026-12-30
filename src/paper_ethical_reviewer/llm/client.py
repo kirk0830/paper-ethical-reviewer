@@ -153,6 +153,24 @@ class LlmClient:
         self._sleep = sleep
         self._json_mode_supported = True
 
+    @property
+    def model(self) -> str:
+        """返回客户端使用的模型名。
+
+        Returns:
+            模型名。
+        """
+        return self._model
+
+    @property
+    def reasoning_effort(self) -> str:
+        """返回客户端使用的思考强度（可能为空）。
+
+        Returns:
+            思考强度字符串。
+        """
+        return self._reasoning_effort
+
     def _redact(self, text: str) -> str:
         """去除文本中的 api_key。
 
@@ -295,6 +313,7 @@ class LlmClient:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
+        explicit_max_tokens = max_tokens is not None and max_tokens > 0
         attempt = 0
         length_retried = False
         with httpx.Client(
@@ -349,7 +368,7 @@ class LlmClient:
                 try:
                     return self._parse_response(response)
                 except LlmLengthExhaustedError:
-                    if length_retried:
+                    if length_retried or explicit_max_tokens:
                         raise
                     length_retried = True
                     max_tokens = max(

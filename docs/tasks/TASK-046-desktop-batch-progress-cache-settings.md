@@ -1,6 +1,6 @@
 # TASK-046: 桌面进度带批次节点、部分报告展示与缓存目录设置/首次启动弹窗（ADR-0016）
 
-- 状态：Pending
+- 状态：In Progress
 - 依赖：TASK-045（已验收通过并提交；其已交付 `llm_plan`/`batch_*`/`merge_*` 事件、部分报告 `paper_failed(partial=true)` 与新 sidecar）
 - 设计依据：**`docs/adr/0016-long-paper-stability-partial-json-progress-cache.md` §5、§7（必读）**，ADR-0013（进度带紧凑固定高度不抖动），TASK-045 任务卡 §4/§7 与 ADR-0016 §5.1 的事件字段契约
 - 工作目录：`E:\paper-ethical-reviewer`

@@ -16,10 +16,13 @@ from paper_ethical_reviewer.llm.prompt import (
 )
 from paper_ethical_reviewer.llm.review import (
     MERGE_SYSTEM_PROMPT,
+    AllBatchesFailedError,
+    ReviewCancelled,
     ReviewEngine,
     ReviewMeta,
     ReviewParseError,
     parse_review_json,
+    salvage_review_json,
 )
 from paper_ethical_reviewer.llm.schema import (
     Evidence,
@@ -31,6 +34,7 @@ from paper_ethical_reviewer.llm.schema import (
 __all__ = [
     "MERGE_SYSTEM_PROMPT",
     "SYSTEM_PROMPT",
+    "AllBatchesFailedError",
     "Evidence",
     "Issue",
     "LlmClient",
@@ -39,6 +43,7 @@ __all__ = [
     "LlmUsage",
     "PaperDocument",
     "PromptError",
+    "ReviewCancelled",
     "ReviewEngine",
     "ReviewMeta",
     "ReviewParseError",
@@ -48,4 +53,5 @@ __all__ = [
     "load_prompt",
     "parse_review_json",
     "prompt_sha256",
+    "salvage_review_json",
 ]

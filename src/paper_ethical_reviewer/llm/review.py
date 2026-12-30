@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import re
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
+from partialjson import JSONParser
 from pydantic import ValidationError
 
-from paper_ethical_reviewer.llm.client import LlmClient, LlmResponse, LlmUsage
+from paper_ethical_reviewer.llm.client import (
+    LlmClient,
+    LlmError,
+    LlmLengthExhaustedError,
+    LlmResponse,
+    LlmUsage,
+)
 from paper_ethical_reviewer.llm.prompt import (
     SYSTEM_PROMPT,
     PaperDocument,
     _split_pages,
     build_messages,
+    prompt_sha256,
 )
 from paper_ethical_reviewer.llm.schema import (
     Issue,
@@ -46,6 +59,58 @@ _RISK_ORDER: dict[RiskLevel, int] = {
     "medium": 2,
     "high": 3,
 }
+CHECKPOINT_VERSION = 1
+MAX_CHECKPOINT_BYTES = 200 * 1024 * 1024
+CHECKPOINT_DIR_NAME = "review_batches"
+_LENGTH_RETRY_MAX_TOKENS = 16000
+_MIN_SPLIT_TOKENS = 2048
+_MAX_SPLIT_DEPTH = 6
+_TRUNCATED_LIMITATION = "输出曾因长度限制截断，经扩大预算后结构完整闭合"
+_SALVAGE_SUMMARY = "模型输出未完整生成，以下为截断抢救保留的问题条目。"
+_ISSUE_WHITELIST = frozenset(
+    {
+        "category",
+        "severity",
+        "evidence_grade",
+        "title",
+        "description",
+        "evidence",
+        "rationale",
+        "suggestion",
+    }
+)
+_ISSUE_FRAGMENT_RE = re.compile(r'"issues"\s*:\s*\[\s*\{')
+_VISION_IMAGE_HINTS = (
+    "image",
+    "vision",
+    "multimodal",
+    "图像",
+    "视觉",
+    "图片",
+)
+_VISION_UNSUPPORTED_HINTS = (
+    "not support",
+    "unsupported",
+    "does not support",
+    "不支持",
+    "invalid image",
+    "image_url",
+    "image or video",
+)
+_CONTEXT_LIMIT_HINTS = (
+    "context length",
+    "context window",
+    "maximum context",
+    "context_length",
+    "context_length_exceeded",
+    "max context",
+    "too many tokens",
+    "input too long",
+    "reduce the length",
+    "token limit",
+    "maximum context length",
+    "上下文",
+)
 
 MERGE_SYSTEM_PROMPT = (
     "你是学术论文伦理审查助手。用户消息给出同一篇论文分段审查得到的多个"
@@ -84,17 +149,63 @@ class ReviewParseError(RuntimeError):
     """LLM 返回内容无法解析或校验为 ReviewResult。"""
 
 
+class ReviewCancelled(RuntimeError):  # noqa: N818
+    """引擎层在批次/子单元边界检测到取消请求。"""
+
+
+class AllBatchesFailedError(ReviewParseError):
+    """map-reduce 全部顶层批次均失败。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        raw_outputs: tuple[str, ...] = (),
+        usage: LlmUsage | None = None,
+        failed_batches: tuple[dict[str, object], ...] = (),
+        duration_s: float = 0.0,
+        calls: int = 0,
+    ) -> None:
+        """初始化全批失败异常。
+
+        Args:
+            message: 错误描述。
+            raw_outputs: 累计的模型原始返回。
+            usage: 累计 token 用量。
+            failed_batches: 失败批次摘要列表。
+            duration_s: 运行秒数。
+            calls: 累计 LLM 调用次数。
+        """
+        super().__init__(message)
+        self.raw_outputs = raw_outputs
+        self.usage = usage if usage is not None else LlmUsage()
+        self.failed_batches = failed_batches
+        self.duration_s = duration_s
+        self.calls = calls
+
+
 @dataclass(frozen=True)
 class ReviewMeta:
     """一次审查运行的元信息。
 
     Attributes:
         mode: 实际执行模式，``"single"`` 或 ``"map-reduce"``。
-        calls: 总 LLM 调用次数（含修复与合并）。
-        usage: 所有调用的 token 用量之和。
-        repair_retries: 解析失败后的修复重试次数。
-        raw_outputs: 每次调用返回的原始 content，按调用顺序。
+        calls: 总 LLM 调用次数（含重试、二分与合并，不含缓存命中）。
+        usage: 当次所有实际调用的 token 用量之和（不含缓存命中）。
+        repair_retries: 解析失败或截断后的重试次数。
+        raw_outputs: 每次调用返回的原始 content（含缓存恢复），按顺序。
         warnings: 运行告警。
+        image_batches: 含图像请求的页归属。
+        text_batches: 文本批次页归属。
+        global_context_chars: 全局上下文字符数。
+        partial: 是否存在未纳入合并的失败批次或丢失子批。
+        planned_batches: 计划顶层批次数。
+        completed_batches: 已获得可用结果的顶层批次数（含缓存命中）。
+        cache_hits: 检查点命中批次数。
+        cached_tokens: 缓存命中批恢复的 token 数（不计入 usage）。
+        salvaged_batches: 发生 partialjson 截断抢救的批次数（子批丢失
+            不计入，丢失页集记于 failed_batches）。
+        failed_batches: 失败批次摘要（index/document/pages/reason）。
     """
 
     mode: str
@@ -106,6 +217,13 @@ class ReviewMeta:
     image_batches: tuple[tuple[str, tuple[int, ...]], ...] = ()
     text_batches: tuple[tuple[str, tuple[int, ...]], ...] = ()
     global_context_chars: int = 0
+    partial: bool = False
+    planned_batches: int = 0
+    completed_batches: int = 0
+    cache_hits: int = 0
+    cached_tokens: int = 0
+    salvaged_batches: int = 0
+    failed_batches: tuple[dict[str, object], ...] = ()
 
     @property
     def image_count(self) -> int:
@@ -167,9 +285,9 @@ def _strip_fence(text: str) -> str:
 def _normalize_nested_batch_result(content: str) -> str | None:
     """将批次输出中嵌套在 verdict 内的 issues/limitations 无损上移。
 
-    仅处理 ``{"verdict": {risk_level, summary, issues, limitations}}``
-    这一种批次常见结构，且不丢弃任何字段；其他畸形输出返回 None，
-    仍交给原有修复重试流程。
+    支持顶层只含 verdict，或顶层为 ``verdict``/``issues``/``limitations``
+    子集且缺失字段可从 verdict 内补齐的批次常见结构；存在歧义或多余字段
+    时返回 None，不强行转换。
 
     Args:
         content: 模型返回的原始 content。
@@ -182,21 +300,37 @@ def _normalize_nested_batch_result(content: str) -> str | None:
         data = json.loads(text)
     except json.JSONDecodeError:
         return None
-    if not isinstance(data, dict) or set(data) != {"verdict"}:
+    if not isinstance(data, dict):
+        return None
+    allowed_top = {"verdict", "issues", "limitations"}
+    if not set(data) <= allowed_top or "verdict" not in data:
         return None
     verdict = data.get("verdict")
     if not isinstance(verdict, dict):
         return None
-    required = {"risk_level", "summary", "issues", "limitations"}
-    if not required <= set(verdict) or not set(verdict) <= required:
+    nested_keys = {"issues", "limitations"}
+    verdict_copy = dict(verdict)
+    issues = data.get("issues")
+    limitations = data.get("limitations")
+    for key in nested_keys:
+        if key in verdict_copy:
+            if key in data:
+                return None
+            value = verdict_copy.pop(key)
+        else:
+            value = None
+        if key == "issues" and value is not None:
+            issues = value
+        elif key == "limitations" and value is not None:
+            limitations = value
+    if set(verdict_copy) != {"risk_level", "summary"}:
+        return None
+    if issues is None or limitations is None:
         return None
     normalized = {
-        "verdict": {
-            "risk_level": verdict["risk_level"],
-            "summary": verdict["summary"],
-        },
-        "issues": verdict["issues"],
-        "limitations": verdict["limitations"],
+        "verdict": verdict_copy,
+        "issues": issues,
+        "limitations": limitations,
     }
     return json.dumps(normalized, ensure_ascii=False)
 
@@ -234,6 +368,239 @@ def parse_review_json(content: str) -> ReviewResult:
         return ReviewResult.model_validate(data)
     except ValidationError as exc:
         raise ReviewParseError(f"schema 校验失败：{exc}") from exc
+
+
+def _try_clean_parse(
+    content: str,
+    *,
+    allow_nested: bool = False,
+) -> ReviewResult | None:
+    """尝试严格解析，可选地对批次嵌套结构做无损上移后再解析。
+
+    Args:
+        content: 模型返回的原始 content。
+        allow_nested: 是否允许嵌套上移规范化。
+
+    Returns:
+        解析成功的 ReviewResult；失败时为 None。
+    """
+    try:
+        return parse_review_json(content)
+    except ReviewParseError:
+        pass
+    if not allow_nested:
+        return None
+    normalized = _normalize_nested_batch_result(content)
+    if normalized is None:
+        return None
+    try:
+        return parse_review_json(normalized)
+    except ReviewParseError:
+        return None
+
+
+def is_vision_rejection(error: Exception) -> bool:
+    """判断 LLM 错误是否属于可回退的端点拒图。
+
+    HTTP 413 直接视为拒图；HTTP 400 需含图像关键词且不含上下文超长词与
+    ``response_format``；415/422 维持图像+不支持双条件且排除上下文超长词。
+
+    Args:
+        error: LLM 调用抛出的异常。
+
+    Returns:
+        属于可回退的拒图错误时返回 True。
+    """
+    status = getattr(error, "status_code", None)
+    message = str(error).lower()
+    has_image = any(hint in message for hint in _VISION_IMAGE_HINTS)
+    has_context = any(hint in message for hint in _CONTEXT_LIMIT_HINTS)
+    has_unsupported = any(hint in message for hint in _VISION_UNSUPPORTED_HINTS)
+    if status == 413:
+        return True
+    if status == 400:
+        return (
+            has_image and not has_context and "response_format" not in message
+        )
+    if status in (415, 422):
+        return has_image and has_unsupported and not has_context
+    if status is not None:
+        return False
+    return has_image and has_unsupported and not has_context
+
+
+def is_context_limit_error(error: Exception) -> bool:
+    """判断 LLM 错误是否属于输入上下文/token 超限。
+
+    Args:
+        error: LLM 调用抛出的异常。
+
+    Returns:
+        4xx（或无状态码）且消息含上下文超长特征时返回 True。
+    """
+    status = getattr(error, "status_code", None)
+    if status is not None and not 400 <= status < 500:
+        return False
+    message = str(error).lower()
+    return any(hint in message for hint in _CONTEXT_LIMIT_HINTS)
+
+
+def _looks_like_issue_fragment(content: str) -> bool:
+    """粗判原文是否含非空问题对象残片。
+
+    Args:
+        content: 模型返回的原始 content。
+
+    Returns:
+        含 ``"issues":[{"`` 形态时为 True。
+    """
+    return bool(_ISSUE_FRAGMENT_RE.search(content))
+
+
+def _validate_issue_candidate(item: Any) -> Issue | None:
+    """逐条校验抢救出的问题对象，必要时仅提取白名单键重试。
+
+    Args:
+        item: 部分解析得到的问题对象。
+
+    Returns:
+        合法 Issue；不合法时为 None。
+    """
+    if not isinstance(item, Mapping):
+        return None
+    try:
+        return Issue.model_validate(dict(item))
+    except ValidationError:
+        pass
+    extra_keys = set(item) - _ISSUE_WHITELIST
+    if not extra_keys:
+        return None
+    trimmed = {key: item[key] for key in _ISSUE_WHITELIST if key in item}
+    try:
+        return Issue.model_validate(trimmed)
+    except ValidationError:
+        return None
+
+
+def _extract_raw_issues(data: Mapping[str, Any]) -> tuple[list[Any], bool]:
+    """从部分解析结果中定位原始 issues 列表，支持嵌套在 verdict 内。
+
+    Args:
+        data: partialjson 解析出的字典。
+
+    Returns:
+        元组 ``(原始 issues 列表, 是否存在 issues 字段)``。
+    """
+    issues = data.get("issues")
+    if isinstance(issues, list):
+        return issues, True
+    verdict = data.get("verdict")
+    if isinstance(verdict, Mapping):
+        nested = verdict.get("issues")
+        if isinstance(nested, list):
+            return nested, True
+    return [], False
+
+
+def _salvage_risk(issues: Sequence[Issue]) -> RiskLevel:
+    """按抢救出的问题最高严重度保守合成风险等级。
+
+    Args:
+        issues: 合法问题列表。
+
+    Returns:
+        合成后的风险等级。
+    """
+    severities = {issue.severity for issue in issues}
+    if "critical" in severities:
+        return "high"
+    if "major" in severities:
+        return "medium"
+    if "minor" in severities:
+        return "low"
+    return "low"
+
+
+def salvage_review_json(content: str) -> tuple[ReviewResult, int] | None:
+    """用 partialjson 解析截断输出并逐条抢救合法问题。
+
+    Args:
+        content: 模型返回的原始 content（可能被截断）。
+
+    Returns:
+        元组 ``(抢救结果, 丢弃条数)``；完全无法抢救时为 None。
+    """
+    text = content.strip()
+    if not text:
+        return None
+    text = _strip_fence(text)
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        data = JSONParser(strict=False).parse(text[start:])
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw_issues, _has_issues = _extract_raw_issues(data)
+    valid_issues: list[Issue] = []
+    for item in raw_issues:
+        issue = _validate_issue_candidate(item)
+        if issue is not None:
+            valid_issues.append(issue)
+    discarded = len(raw_issues) - len(valid_issues)
+    if not valid_issues and discarded > 0:
+        return None
+    if not valid_issues and _looks_like_issue_fragment(content):
+        return None
+    verdict: Verdict | None = None
+    verdict_raw = data.get("verdict")
+    if isinstance(verdict_raw, Mapping):
+        try:
+            verdict = Verdict.model_validate(dict(verdict_raw))
+        except ValidationError:
+            verdict = None
+    if verdict is None:
+        verdict = Verdict(
+            risk_level=_salvage_risk(valid_issues),
+            summary=_SALVAGE_SUMMARY,
+        )
+    limitations_raw = data.get("limitations")
+    if not isinstance(limitations_raw, list) and isinstance(
+        verdict_raw, Mapping
+    ):
+        nested = verdict_raw.get("limitations")
+        if isinstance(nested, list):
+            limitations_raw = nested
+    limitations: list[str] = []
+    seen: set[str] = set()
+    if isinstance(limitations_raw, list):
+        for item in limitations_raw:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                limitations.append(cleaned)
+    note = (
+        "模型输出未完整闭合，已启用容错抢救："
+        f"保留 {len(valid_issues)} 条完整问题、"
+        f"丢弃 {discarded} 条残缺/未写完条目，存在漏报风险。"
+    )
+    if note not in seen:
+        limitations.append(note)
+    try:
+        result = ReviewResult.model_validate(
+            {
+                "verdict": verdict.model_dump(),
+                "issues": [issue.model_dump() for issue in valid_issues],
+                "limitations": limitations,
+            }
+        )
+    except ValidationError:
+        return None
+    return result, discarded
 
 
 def _split_sections(markdown: str) -> list[str]:
@@ -416,6 +783,18 @@ def deterministic_merge(partials: Sequence[ReviewResult]) -> ReviewResult:
 
 
 @dataclass
+class _UnitOutcome:
+    """单个批次/子单元的恢复链结果。"""
+
+    result: ReviewResult | None = None
+    clean: bool = False
+    salvaged: bool = False
+    lost_pages: tuple[tuple[int, ...], ...] = ()
+    last_content: str | None = None
+    reason: str | None = None
+
+
+@dataclass
 class _RunState:
     """一次审查运行期间的可变累计状态。"""
 
@@ -432,6 +811,13 @@ class _RunState:
         default_factory=list
     )
     global_context_chars: int = 0
+    planned_batches: int = 0
+    completed_batches: int = 0
+    cache_hits: int = 0
+    cached_tokens: int = 0
+    salvaged_batches: int = 0
+    failed_batches: list[dict[str, object]] = field(default_factory=list)
+    merge_fallback: bool = False
 
     def record(self, response: LlmResponse) -> None:
         """记录一次成功的 LLM 调用。
@@ -444,11 +830,45 @@ class _RunState:
         self.completion_tokens += response.usage.completion_tokens
         self.raw_outputs.append(response.content)
 
-    def to_meta(self, mode: str) -> ReviewMeta:
+    def restore_cached(
+        self,
+        usage: LlmUsage,
+        raw_outputs: Sequence[str],
+    ) -> None:
+        """记录一次检查点命中（不计入当次 usage 与调用次数）。
+
+        Args:
+            usage: 缓存记录中的 token 用量。
+            raw_outputs: 缓存记录中的模型原始返回。
+        """
+        self.cache_hits += 1
+        self.cached_tokens += usage.prompt_tokens + usage.completion_tokens
+        self.raw_outputs.extend(raw_outputs)
+
+    def to_usage(self) -> LlmUsage:
+        """返回累计 token 用量。
+
+        Returns:
+            LlmUsage 实例。
+        """
+        return LlmUsage(
+            prompt_tokens=self.prompt_tokens,
+            completion_tokens=self.completion_tokens,
+        )
+
+    def to_meta(
+        self,
+        mode: str,
+        *,
+        partial: bool = False,
+        planned_batches: int = 0,
+    ) -> ReviewMeta:
         """生成不可变的元信息。
 
         Args:
             mode: 实际执行模式。
+            partial: 是否存在未覆盖页集/失败批次。
+            planned_batches: 计划顶层批次数。
 
         Returns:
             ReviewMeta 实例。
@@ -456,16 +876,20 @@ class _RunState:
         return ReviewMeta(
             mode=mode,
             calls=self.calls,
-            usage=LlmUsage(
-                prompt_tokens=self.prompt_tokens,
-                completion_tokens=self.completion_tokens,
-            ),
+            usage=self.to_usage(),
             repair_retries=self.repair_retries,
             raw_outputs=tuple(self.raw_outputs),
             warnings=tuple(self.warnings),
             image_batches=tuple(self.image_batches),
             text_batches=tuple(self.text_batches),
             global_context_chars=self.global_context_chars,
+            partial=partial,
+            planned_batches=planned_batches,
+            completed_batches=self.completed_batches,
+            cache_hits=self.cache_hits,
+            cached_tokens=self.cached_tokens,
+            salvaged_batches=self.salvaged_batches,
+            failed_batches=tuple(self.failed_batches),
         )
 
     def record_image_batch(self, doc: PaperDocument) -> None:
@@ -1027,6 +1451,45 @@ def _merge_context_text(
     return "\n".join(lines)
 
 
+def _sha256_text(text: str) -> str:
+    """返回文本 UTF-8 编码的 sha256 十六进制摘要。
+
+    Args:
+        text: 输入文本。
+
+    Returns:
+        64 位十六进制摘要。
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _safe_usage_int(value: Any) -> int:
+    """把缓存中的 token 字段安全转为非负整数。
+
+    Args:
+        value: 原始字段值。
+
+    Returns:
+        合法非负整数，其他情况返回 0。
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
+
+
+def _redact_reason(reason: str | None) -> str:
+    """把失败原因压缩为单行短文本（≤200 字）。
+
+    Args:
+        reason: 原始失败原因。
+
+    Returns:
+        单行截断后的原因。
+    """
+    text = " ".join(str(reason or "批次审查失败").split())
+    return text[:200]
+
+
 class ReviewEngine:
     """按上下文预算自动选择单次或 map-reduce 的审查编排器。"""
 
@@ -1038,6 +1501,10 @@ class ReviewEngine:
         output_reserve_tokens: int = 4000,
         max_images_per_request: int = DEFAULT_MAX_IMAGES_PER_REQUEST,
         vision_dpi: int = 150,
+        checkpoint_dir: Path | None = None,
+        no_cache: bool = False,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         """初始化审查引擎。
 
@@ -1047,6 +1514,10 @@ class ReviewEngine:
             output_reserve_tokens: 为模型输出预留的 token 数。
             max_images_per_request: 单次请求图像数上限（1~10）。
             vision_dpi: 视觉渲染 DPI，用于图像 token 估算。
+            checkpoint_dir: 批次检查点目录；None 时不读写检查点。
+            no_cache: 为 True 时既不读也不写批次检查点。
+            on_event: 可选事件回调 ``(event_name, fields)``。
+            should_cancel: 可选取消检查回调，返回 True 时在边界中止。
 
         Raises:
             ValueError: 图像数上限不在 1~10 之间。
@@ -1064,6 +1535,29 @@ class ReviewEngine:
         self.output_reserve_tokens = output_reserve_tokens
         self.max_images_per_request = max_images_per_request
         self.vision_dpi = vision_dpi
+        self.checkpoint_dir = checkpoint_dir
+        self.no_cache = no_cache
+        self.on_event = on_event
+        self.should_cancel = should_cancel
+
+    def _emit(self, event: str, **fields: Any) -> None:
+        """向注入的事件回调发送一条事件。
+
+        Args:
+            event: 事件名。
+            **fields: 事件字段。
+        """
+        if self.on_event is not None:
+            self.on_event(event, fields)
+
+    def _check_cancel(self) -> None:
+        """在取消回调返回 True 时抛出 ReviewCancelled。
+
+        Raises:
+            ReviewCancelled: 收到取消请求。
+        """
+        if self.should_cancel is not None and self.should_cancel():
+            raise ReviewCancelled()
 
     def _fits_single(
         self,
@@ -1112,62 +1606,645 @@ class ReviewEngine:
             )
         return budget
 
-    def _review_chunk(
+    def _review_single(
         self,
         prompt: str,
         documents: Sequence[PaperDocument],
         state: _RunState,
-        *,
-        batch_context: str | None = None,
     ) -> ReviewResult:
-        """执行一次（含至多一次修复重试）的审查调用。
+        """执行 single 模式审查（首次 → 加大预算重发 → 抢救 → 修复重试）。
+
+        加大预算重发抛 ``LlmError`` 时：拒图错误直接上抛以保留整篇视觉
+        回退能力；已有严格可解析但截断的结果则补限制说明返回；否则对首次
+        失败响应尝试 partialjson 抢救，仍不可得且确有失败输出可修复时走
+        一次修复重试，普通网络错误且无输出可救时保持上抛。
 
         Args:
             prompt: 审查标准文本。
             documents: 送入本次调用的文档。
             state: 运行状态累计器。
-            batch_context: 可选的批次上下文说明。
 
         Returns:
             解析成功的 ReviewResult。
 
         Raises:
-            ReviewParseError: 首次解析与修复重试均失败。
+            LlmError: 拒图或不可恢复的普通 LLM 调用错误。
+            ReviewParseError: 所有恢复手段均失败。
         """
-        messages = build_messages(
-            prompt,
-            documents,
-            batch_context=batch_context,
-        )
+        messages = build_messages(prompt, documents)
+        self._emit("llm_plan", mode="single", batches=0)
         response = self.client.chat(messages)
         state.record(response)
+        parsed = _try_clean_parse(response.content)
+        if parsed is not None and response.finish_reason != "length":
+            return parsed
+        parsed_fallback = parsed
+        truncated = response.finish_reason == "length"
+        reason = "输出因长度限制截断" if truncated else "首次输出无法解析"
+        state.repair_retries += 1
         try:
-            return parse_review_json(response.content)
-        except ReviewParseError as exc:
-            if batch_context is not None:
-                normalized = _normalize_nested_batch_result(response.content)
-                if normalized is not None:
-                    try:
-                        return parse_review_json(normalized)
-                    except ReviewParseError:
-                        pass
-            state.repair_retries += 1
-            repair_messages = [
-                *messages,
-                {"role": "assistant", "content": response.content},
+            second = self.client.chat(
+                messages,
+                max_tokens=_LENGTH_RETRY_MAX_TOKENS,
+            )
+        except LlmError as exc:
+            if is_vision_rejection(exc):
+                raise
+            if parsed_fallback is not None:
+                parsed_fallback.limitations.append(_TRUNCATED_LIMITATION)
+                return parsed_fallback
+            if isinstance(exc, LlmLengthExhaustedError) or response.content:
+                salvaged = salvage_review_json(response.content)
+                if salvaged is not None:
+                    state.salvaged_batches += 1
+                    return salvaged[0]
+            if not isinstance(exc, LlmLengthExhaustedError) and not (
+                response.content
+            ):
+                raise
+            return self._repair_single(
+                messages,
+                response.content,
+                reason,
+                state,
+            )
+        state.record(second)
+        second_parsed = _try_clean_parse(second.content)
+        if second_parsed is not None:
+            if second.finish_reason == "length":
+                second_parsed.limitations.append(_TRUNCATED_LIMITATION)
+            return second_parsed
+        if parsed_fallback is not None:
+            parsed_fallback.limitations.append(_TRUNCATED_LIMITATION)
+            return parsed_fallback
+        salvaged = salvage_review_json(second.content)
+        if salvaged is not None:
+            state.salvaged_batches += 1
+            return salvaged[0]
+        return self._repair_single(
+            messages,
+            second.content,
+            reason,
+            state,
+        )
+
+    def _repair_single(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        failed_content: str,
+        reason: str,
+        state: _RunState,
+    ) -> ReviewResult:
+        """以失败输出为助手消息追加修复提示后重试一次。
+
+        Args:
+            messages: 原始消息序列。
+            failed_content: 失败响应的 content。
+            reason: 修复提示中的失败原因。
+            state: 运行状态累计器。
+
+        Returns:
+            修复重试解析成功的 ReviewResult。
+
+        Raises:
+            ReviewParseError: 修复重试后输出仍无法解析。
+        """
+        state.repair_retries += 1
+        repair_messages = [
+            *messages,
+            {"role": "assistant", "content": failed_content},
+            {
+                "role": "user",
+                "content": _REPAIR_USER_TEMPLATE.format(reason=reason),
+            },
+        ]
+        repair_response = self.client.chat(repair_messages)
+        state.record(repair_response)
+        repair_parsed = _try_clean_parse(repair_response.content)
+        if repair_parsed is not None:
+            return repair_parsed
+        raise ReviewParseError("修复重试后输出仍无法解析")
+
+    def _checkpoint_key(
+        self,
+        prompt: str,
+        chunk: PaperDocument,
+        batch_context: str,
+    ) -> str:
+        """计算顶层批检查点 key（不含任何密钥）。
+
+        Args:
+            prompt: 审查标准文本。
+            chunk: 顶层批次文档。
+            batch_context: 该批次的上下文说明文本。
+
+        Returns:
+            sha256 十六进制 key。
+        """
+        model = getattr(self.client, "model", "") or ""
+        effort = getattr(self.client, "reasoning_effort", "") or ""
+        payload = {
+            "version": CHECKPOINT_VERSION,
+            "filename": chunk.filename,
+            "role": chunk.role,
+            "markdown_sha256": _sha256_text(chunk.markdown),
+            "images": [
                 {
-                    "role": "user",
-                    "content": _REPAIR_USER_TEMPLATE.format(reason=exc),
-                },
-            ]
-            repair_response = self.client.chat(repair_messages)
-            state.record(repair_response)
+                    "page_no": image.page_no,
+                    "sha256": hashlib.sha256(image.png_bytes).hexdigest(),
+                }
+                for image in chunk.images
+            ],
+            "dpi": self.vision_dpi,
+            "vision_enabled": bool(chunk.images),
+            "model": str(model),
+            "reasoning_effort": str(effort),
+            "prompt_sha256": prompt_sha256(prompt),
+            "system_prompt_sha256": _sha256_text(SYSTEM_PROMPT),
+            "batch_context_sha256": _sha256_text(batch_context),
+        }
+        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _load_checkpoint(
+        self,
+        key: str,
+    ) -> tuple[ReviewResult, LlmUsage, tuple[str, ...], int] | None:
+        """读取并校验批次检查点，命中时刷新 mtime。
+
+        Args:
+            key: 检查点 key。
+
+        Returns:
+            命中时为 ``(result, usage, raw_outputs, calls)``，否则 None。
+        """
+        if self.no_cache or self.checkpoint_dir is None:
+            return None
+        path = self.checkpoint_dir / f"{key}.json"
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("version") != CHECKPOINT_VERSION:
+            return None
+        try:
+            result = ReviewResult.model_validate(data.get("result"))
+        except ValidationError:
+            return None
+        usage_raw = data.get("usage")
+        usage = LlmUsage()
+        if isinstance(usage_raw, Mapping):
+            usage = LlmUsage(
+                prompt_tokens=_safe_usage_int(usage_raw.get("prompt_tokens")),
+                completion_tokens=_safe_usage_int(
+                    usage_raw.get("completion_tokens")
+                ),
+            )
+        raw_raw = data.get("raw_outputs")
+        raw_outputs = (
+            tuple(item for item in raw_raw if isinstance(item, str))
+            if isinstance(raw_raw, list)
+            else ()
+        )
+        calls_raw = data.get("calls")
+        calls = _safe_usage_int(calls_raw)
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
+        return result, usage, raw_outputs, calls
+
+    def _store_checkpoint(
+        self,
+        key: str,
+        result: ReviewResult,
+        *,
+        usage: LlmUsage,
+        raw_outputs: tuple[str, ...],
+        calls: int,
+    ) -> None:
+        """原子写入干净顶层批检查点，并按 LRU 清理超限缓存。
+
+        Args:
+            key: 检查点 key。
+            result: 干净批次结果。
+            usage: 该批 token 用量。
+            raw_outputs: 该批模型原始返回。
+            calls: 该批 LLM 调用次数。
+        """
+        if self.no_cache or self.checkpoint_dir is None:
+            return
+        directory = self.checkpoint_dir
+        payload = {
+            "version": CHECKPOINT_VERSION,
+            "result": result.model_dump(),
+            "usage": {
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+            },
+            "raw_outputs": list(raw_outputs),
+            "calls": calls,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        tmp_path = directory / f"{key}.{os.getpid()}.tmp"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False),
+                encoding="utf-8",
+                newline="\n",
+            )
+            os.replace(tmp_path, directory / f"{key}.json")
+        except OSError:
             try:
-                return parse_review_json(repair_response.content)
-            except ReviewParseError as second:
-                raise ReviewParseError(
-                    f"修复重试后输出仍无法解析：{second}"
-                ) from second
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        self._cleanup_checkpoints(directory)
+
+    def _cleanup_checkpoints(self, directory: Path) -> None:
+        """按 mtime 最旧优先清理检查点，直至目录总大小不超上限。
+
+        Args:
+            directory: 检查点目录。
+        """
+        entries: list[tuple[float, int, Path]] = []
+        total = 0
+        for path in directory.glob("*.json"):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            entries.append((stat.st_mtime, stat.st_size, path))
+            total += stat.st_size
+        if total <= MAX_CHECKPOINT_BYTES:
+            return
+        entries.sort(key=lambda item: item[0])
+        for _mtime, size, path in entries:
+            if total <= MAX_CHECKPOINT_BYTES:
+                break
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            total -= size
+
+    def _split_chunks(
+        self,
+        chunk: PaperDocument,
+        depth: int,
+    ) -> list[PaperDocument] | None:
+        """把批次单元按页锚点或 token 预算对半拆为两个子单元。
+
+        Args:
+            chunk: 当前批次单元。
+            depth: 当前二分深度。
+
+        Returns:
+            两个子单元；已达最小单元或最大深度时返回 None。
+        """
+        if depth >= _MAX_SPLIT_DEPTH:
+            return None
+        segments = _split_pages(chunk.markdown)
+        page_segments = [seg for seg in segments if seg[0] is not None]
+        preamble = "".join(
+            text for page_no, text in segments if page_no is None
+        )
+        if len(page_segments) >= 2:
+            mid = len(page_segments) // 2
+            groups = [page_segments[:mid], page_segments[mid:]]
+            docs: list[PaperDocument] = []
+            for position, group in enumerate(groups):
+                markdown = "".join(text for _, text in group)
+                if position == 0 and preamble:
+                    markdown = preamble + markdown
+                pages = {page_no for page_no, _ in group}
+                images = tuple(
+                    image for image in chunk.images if image.page_no in pages
+                )
+                docs.append(
+                    PaperDocument(
+                        role=chunk.role,
+                        filename=chunk.filename,
+                        markdown=markdown,
+                        images=images,
+                    )
+                )
+            return docs
+        tokens = estimate_tokens(chunk.markdown)
+        if tokens <= _MIN_SPLIT_TOKENS:
+            return None
+        budget = max(1024, tokens // 2)
+        pieces = _chunk_markdown(chunk.markdown, budget)
+        if len(pieces) >= 2:
+            mid = (len(pieces) + 1) // 2
+            texts = ["".join(pieces[:mid]), "".join(pieces[mid:])]
+        else:
+            text = chunk.markdown
+            cut = max(len(text) // 2, 1)
+            texts = [text[:cut], text[cut:]]
+        return [
+            PaperDocument(
+                role=chunk.role,
+                filename=chunk.filename,
+                markdown=texts[0],
+                images=chunk.images,
+            ),
+            PaperDocument(
+                role=chunk.role,
+                filename=chunk.filename,
+                markdown=texts[1],
+            ),
+        ]
+
+    def _salvage_unit(
+        self,
+        last_content: str | None,
+        *,
+        index: int,
+        total: int,
+        reason: str | None = None,
+    ) -> _UnitOutcome:
+        """对失败响应执行 partialjson 逐条抢救。
+
+        Args:
+            last_content: 最后一次失败响应的 content。
+            index: 顶层批序号。
+            total: 顶层批总数。
+            reason: 失败原因。
+
+        Returns:
+            抢救结果或失败结果。
+        """
+        if last_content:
+            salvaged = salvage_review_json(last_content)
+            if salvaged is not None:
+                result, discarded = salvaged
+                self._emit(
+                    "batch_progress",
+                    index=index,
+                    total=total,
+                    phase="salvage",
+                    detail=(
+                        f"第 {index}/{total} 批进入容错抢救："
+                        f"保留 {len(result.issues)} 条完整问题、"
+                        f"丢弃 {discarded} 条残缺条目"
+                    ),
+                )
+                return _UnitOutcome(
+                    result=result,
+                    clean=False,
+                    salvaged=True,
+                    last_content=last_content,
+                )
+        return _UnitOutcome(
+            result=None,
+            clean=False,
+            last_content=last_content,
+            reason=reason or "批次审查失败",
+        )
+
+    def _split_unit(
+        self,
+        prompt: str,
+        doc_chunk: PaperDocument,
+        *,
+        index: int,
+        total: int,
+        batch_context: str,
+        depth: int,
+        state: _RunState,
+        last_content: str | None,
+        reason: str | None,
+    ) -> _UnitOutcome:
+        """二分降批并递归执行子单元，本地确定性合并成功子结果。
+
+        Args:
+            prompt: 审查标准文本。
+            doc_chunk: 当前批次单元。
+            index: 顶层批序号。
+            total: 顶层批总数。
+            batch_context: 顶层批上下文文本。
+            depth: 当前二分深度。
+            state: 运行状态累计器。
+            last_content: 最近一次失败响应 content。
+            reason: 失败原因。
+
+        Returns:
+            合并结果或抢救/失败结果。
+        """
+        sub_chunks = self._split_chunks(doc_chunk, depth)
+        if sub_chunks is None:
+            return self._salvage_unit(
+                last_content,
+                index=index,
+                total=total,
+                reason=reason,
+            )
+        sub_total = len(sub_chunks)
+        self._emit(
+            "batch_progress",
+            index=index,
+            total=total,
+            phase="split",
+            detail=(f"第 {index}/{total} 批正在二分降批：子批 1/{sub_total}"),
+            sub_index=1,
+            sub_total=sub_total,
+        )
+        valid_results: list[ReviewResult] = []
+        lost_pages: list[tuple[int, ...]] = []
+        any_salvaged = False
+        any_lost = False
+        latest_content = last_content
+        latest_reason = reason
+        for position, sub in enumerate(sub_chunks, start=1):
+            self._emit(
+                "batch_progress",
+                index=index,
+                total=total,
+                phase="sub_batch",
+                detail=(
+                    f"第 {index}/{total} 批正在审查子批 {position}/{sub_total}"
+                ),
+                sub_index=position,
+                sub_total=sub_total,
+            )
+            child = self._run_unit(
+                prompt,
+                sub,
+                index=index,
+                total=total,
+                batch_context=batch_context,
+                depth=depth + 1,
+                state=state,
+            )
+            if child.last_content:
+                latest_content = child.last_content
+            if child.result is None:
+                any_lost = True
+                lost_pages.append(_chunk_pages(sub))
+                if child.reason:
+                    latest_reason = child.reason
+                continue
+            valid_results.append(child.result)
+            if child.salvaged:
+                any_salvaged = True
+            if child.lost_pages:
+                any_lost = True
+                lost_pages.extend(child.lost_pages)
+        if valid_results:
+            merged = deterministic_merge(valid_results)
+            clean = not any_lost and not any_salvaged
+            return _UnitOutcome(
+                result=merged,
+                clean=clean,
+                salvaged=any_salvaged,
+                lost_pages=tuple(lost_pages),
+                last_content=latest_content,
+                reason=latest_reason,
+            )
+        return self._salvage_unit(
+            latest_content,
+            index=index,
+            total=total,
+            reason=latest_reason,
+        )
+
+    def _run_unit(
+        self,
+        prompt: str,
+        doc_chunk: PaperDocument,
+        *,
+        index: int,
+        total: int,
+        batch_context: str,
+        depth: int,
+        state: _RunState,
+    ) -> _UnitOutcome:
+        """执行单元恢复链：首次 → 加大预算重发 → 降批二分 → 抢救。
+
+        首次或预算重发遇 ``LlmLengthExhaustedError`` 视同空正文截断：
+        首次时继续加大预算重发，重发时进入二分；重发遇上下文超长同样
+        二分；重发遇普通 ``LlmError`` 时先对首次失败内容做 partialjson
+        抢救，抢救不出才判该单元失败；拒图错误保持上抛。
+
+        Args:
+            prompt: 审查标准文本。
+            doc_chunk: 当前批次单元。
+            index: 顶层批序号。
+            total: 顶层批总数。
+            batch_context: 顶层批上下文文本。
+            depth: 当前二分深度。
+            state: 运行状态累计器。
+
+        Returns:
+            本单元的处理结果。
+        """
+        self._check_cancel()
+        messages = build_messages(
+            prompt,
+            [doc_chunk],
+            batch_context=batch_context,
+        )
+        try:
+            response = self.client.chat(messages)
+        except LlmError as exc:
+            if isinstance(exc, LlmLengthExhaustedError):
+                response = None
+            elif is_context_limit_error(exc):
+                return self._split_unit(
+                    prompt,
+                    doc_chunk,
+                    index=index,
+                    total=total,
+                    batch_context=batch_context,
+                    depth=depth,
+                    state=state,
+                    last_content=None,
+                    reason=str(exc),
+                )
+            elif is_vision_rejection(exc):
+                raise
+            else:
+                return _UnitOutcome(reason=str(exc))
+        if response is not None:
+            state.record(response)
+            parsed = _try_clean_parse(response.content, allow_nested=True)
+            if parsed is not None and response.finish_reason != "length":
+                return _UnitOutcome(result=parsed, clean=True)
+            truncated = response.finish_reason == "length"
+            last_content = response.content
+        else:
+            truncated = True
+            last_content = ""
+        detail = (
+            f"第 {index}/{total} 批输出截断，正在加大预算重试"
+            if truncated
+            else f"第 {index}/{total} 批输出无法解析，正在加大预算重试"
+        )
+        self._emit(
+            "batch_progress",
+            index=index,
+            total=total,
+            phase="retry",
+            detail=detail,
+        )
+        state.repair_retries += 1
+        try:
+            retry_response = self.client.chat(
+                messages,
+                max_tokens=_LENGTH_RETRY_MAX_TOKENS,
+            )
+        except LlmError as exc:
+            if is_vision_rejection(exc):
+                raise
+            if is_context_limit_error(exc) or isinstance(
+                exc,
+                LlmLengthExhaustedError,
+            ):
+                return self._split_unit(
+                    prompt,
+                    doc_chunk,
+                    index=index,
+                    total=total,
+                    batch_context=batch_context,
+                    depth=depth,
+                    state=state,
+                    last_content=last_content,
+                    reason=str(exc),
+                )
+            return self._salvage_unit(
+                last_content,
+                index=index,
+                total=total,
+                reason=str(exc),
+            )
+        state.record(retry_response)
+        last_content = retry_response.content
+        retry_parsed = _try_clean_parse(
+            retry_response.content,
+            allow_nested=True,
+        )
+        if retry_parsed is not None:
+            if retry_response.finish_reason == "length":
+                retry_parsed.limitations.append(_TRUNCATED_LIMITATION)
+            return _UnitOutcome(result=retry_parsed, clean=True)
+        return self._split_unit(
+            prompt,
+            doc_chunk,
+            index=index,
+            total=total,
+            batch_context=batch_context,
+            depth=depth,
+            state=state,
+            last_content=last_content,
+            reason=None,
+        )
 
     def _merge(
         self,
@@ -1176,7 +2253,7 @@ class ReviewEngine:
         *,
         merge_context: str | None = None,
     ) -> ReviewResult:
-        """调用 LLM 合并部分结果，解析失败时走确定性兜底合并。
+        """调用 LLM 合并部分结果，失败或超预算时走确定性兜底合并。
 
         Args:
             partials: 各分块的部分结果。
@@ -1189,26 +2266,59 @@ class ReviewEngine:
         payload = json.dumps(
             [part.model_dump() for part in partials],
             ensure_ascii=False,
-            indent=2,
+            separators=(",", ":"),
         )
         user_content = (
             f"{merge_context}\n\n## 各部分审查结果\n{payload}"
             if merge_context
             else payload
         )
+        max_budget = max(
+            2000,
+            self.context_window - self.output_reserve_tokens,
+        )
+        if estimate_tokens(user_content) > max_budget * 0.6:
+            state.merge_fallback = True
+            merged = deterministic_merge(partials)
+            merged.limitations.append(
+                "合并输入超出预算，已采用确定性规则合并（未做 LLM 语义去重）"
+            )
+            return merged
         messages = [
             {"role": "system", "content": MERGE_SYSTEM_PROMPT},
             {"role": "user", "content": user_content},
         ]
-        response = self.client.chat(messages)
+        try:
+            response = self.client.chat(
+                messages,
+                max_tokens=_LENGTH_RETRY_MAX_TOKENS,
+            )
+        except LlmError as exc:
+            state.merge_fallback = True
+            state.warnings.append(f"合并调用失败，已使用确定性兜底合并：{exc}")
+            merged = deterministic_merge(partials)
+            merged.limitations.append(
+                "合并调用失败，已使用确定性兜底合并（未做 LLM 语义去重）"
+            )
+            return merged
         state.record(response)
         try:
             return parse_review_json(response.content)
         except ReviewParseError as exc:
+            deterministic = deterministic_merge(partials)
+            salvaged = salvage_review_json(response.content)
+            if salvaged is not None and len(salvaged[0].issues) >= len(
+                deterministic.issues
+            ):
+                return salvaged[0]
+            state.merge_fallback = True
             state.warnings.append(
                 f"合并结果解析失败，已使用确定性兜底合并：{exc}"
             )
-            return deterministic_merge(partials)
+            deterministic.limitations.append(
+                "合并结果解析失败，已使用确定性兜底合并（未做 LLM 语义去重）"
+            )
+            return deterministic
 
     def review(
         self,
@@ -1226,8 +2336,11 @@ class ReviewEngine:
 
         Raises:
             ValueError: map-reduce 模式下分块预算小于 512 token。
-            ReviewParseError: 解析与修复重试均失败。
+            ReviewParseError: single 模式解析与修复重试均失败。
+            AllBatchesFailedError: map-reduce 全部顶层批次均失败。
+            ReviewCancelled: 取消回调返回 True。
         """
+        started = time.perf_counter()
         state = _RunState()
         total_images = sum(len(doc.images) for doc in documents)
         if total_images <= self.max_images_per_request and self._fits_single(
@@ -1235,8 +2348,8 @@ class ReviewEngine:
         ):
             for doc in documents:
                 state.record_image_batch(doc)
-            result = self._review_chunk(prompt, documents, state)
-            return result, state.to_meta("single")
+            result = self._review_single(prompt, documents, state)
+            return result, state.to_meta("single", planned_batches=0)
         budget = self._chunk_budget(prompt)
         if total_images == 0:
             chunks: list[PaperDocument] = []
@@ -1268,26 +2381,155 @@ class ReviewEngine:
             )
             for index, chunk in enumerate(chunks, start=1)
         ]
+        state.planned_batches = len(chunks)
         state.text_batches = [(scope.filename, scope.pages) for scope in scopes]
         state.global_context_chars = len(global_context)
+        self._emit("llm_plan", mode="map-reduce", batches=len(chunks))
         partials: list[ReviewResult] = []
         for chunk, scope in zip(chunks, scopes, strict=True):
+            self._check_cancel()
             state.record_image_batch(chunk)
             batch_context = _batch_context_text(scope)
             if global_context:
                 batch_context = f"{global_context}\n\n{batch_context}"
-            partials.append(
-                self._review_chunk(
-                    prompt,
-                    [chunk],
-                    state,
-                    batch_context=batch_context,
+            key = self._checkpoint_key(prompt, chunk, batch_context)
+            cached = self._load_checkpoint(key)
+            if cached is not None:
+                self._emit(
+                    "batch_started",
+                    index=scope.index,
+                    total=scope.total,
+                    document=chunk.filename,
+                    pages=list(scope.pages),
+                    cached_hint=True,
                 )
+                cached_result, cached_usage, cached_raw, _ = cached
+                state.restore_cached(cached_usage, cached_raw)
+                state.completed_batches += 1
+                partials.append(cached_result)
+                self._emit(
+                    "batch_finished",
+                    index=scope.index,
+                    total=scope.total,
+                    status="cached",
+                    pages=list(scope.pages),
+                    issues=len(cached_result.issues),
+                )
+                continue
+            self._emit(
+                "batch_started",
+                index=scope.index,
+                total=scope.total,
+                document=chunk.filename,
+                pages=list(scope.pages),
+                cached_hint=False,
+            )
+            raw_start = len(state.raw_outputs)
+            calls_start = state.calls
+            prompt_start = state.prompt_tokens
+            completion_start = state.completion_tokens
+            outcome = self._run_unit(
+                prompt,
+                chunk,
+                index=scope.index,
+                total=scope.total,
+                batch_context=batch_context,
+                depth=0,
+                state=state,
+            )
+            if outcome.result is None:
+                reason = _redact_reason(outcome.reason)
+                state.failed_batches.append(
+                    {
+                        "index": scope.index,
+                        "document": chunk.filename,
+                        "pages": list(scope.pages),
+                        "reason": reason,
+                    }
+                )
+                self._emit(
+                    "batch_finished",
+                    index=scope.index,
+                    total=scope.total,
+                    status="failed",
+                    pages=list(scope.pages),
+                    issues=0,
+                )
+                continue
+            state.completed_batches += 1
+            partials.append(outcome.result)
+            if outcome.salvaged:
+                state.salvaged_batches += 1
+            for lost in outcome.lost_pages:
+                state.failed_batches.append(
+                    {
+                        "index": scope.index,
+                        "document": chunk.filename,
+                        "pages": list(lost),
+                        "reason": "子批审查失败，对应页未纳入审查",
+                    }
+                )
+            if outcome.lost_pages:
+                status = "failed"
+            elif outcome.salvaged:
+                status = "salvaged"
+            else:
+                status = "ok"
+            if outcome.clean:
+                batch_usage = LlmUsage(
+                    prompt_tokens=state.prompt_tokens - prompt_start,
+                    completion_tokens=(
+                        state.completion_tokens - completion_start
+                    ),
+                )
+                self._store_checkpoint(
+                    key,
+                    outcome.result,
+                    usage=batch_usage,
+                    raw_outputs=tuple(state.raw_outputs[raw_start:]),
+                    calls=state.calls - calls_start,
+                )
+            self._emit(
+                "batch_finished",
+                index=scope.index,
+                total=scope.total,
+                status=status,
+                pages=list(scope.pages),
+                issues=len(outcome.result.issues),
+            )
+        partial = bool(state.failed_batches)
+        if not partials:
+            failed_desc = "；".join(
+                f"第 {item['index']} 批（{item['document']} "
+                f"第 {_format_page_ranges(item['pages'])} 页）"  # type: ignore[arg-type]
+                for item in state.failed_batches
+            )
+            message = "全部批次审查失败"
+            if failed_desc:
+                message = f"{message}：{failed_desc}"
+            raise AllBatchesFailedError(
+                message,
+                raw_outputs=tuple(state.raw_outputs),
+                usage=state.to_usage(),
+                failed_batches=tuple(state.failed_batches),
+                duration_s=time.perf_counter() - started,
+                calls=state.calls,
             )
         merge_context = _merge_context_text(
             scopes,
             document_pages,
             global_context=global_context,
         )
+        self._emit(
+            "merge_started",
+            total=len(chunks),
+            succeeded=len(partials),
+            failed=len(state.failed_batches),
+        )
         result = self._merge(partials, state, merge_context=merge_context)
-        return result, state.to_meta("map-reduce")
+        self._emit("merge_finished", fallback=state.merge_fallback)
+        return result, state.to_meta(
+            "map-reduce",
+            partial=partial,
+            planned_batches=len(chunks),
+        )
