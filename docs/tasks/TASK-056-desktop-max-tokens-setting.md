@@ -1,0 +1,30 @@
+# TASK-056: 桌面 max_tokens 设置项与帮助信息
+
+- 状态：Pending
+- 依赖：TASK-052（设置选项卡）、TASK-055（参数契约与实测数值）
+- 派发对象：`-bqiao` 子代理（桌面壳）
+
+## 背景
+
+ADR-0019 §2：主模型配置选项卡加「max_tokens（最大token输出量）」textbox + 旁边帮助信息（经典值/最大值/推理额度说明）。数值以 TASK-055 实测事实表为据。
+
+必读：AGENTS.md → RULES.md → docs/adr/0019-max-tokens-setting-help.md → scratch/TASK-055-delivery.md（实测数值）→ docs/tasks/TASK-052-delivery.md（选项卡结构）→ desktop/src-tauri/src/settings.rs、cli.rs → desktop/src/main.ts、types.ts、mock.ts、index.html。
+
+## 范围
+
+1. **Rust**：Settings 增 `max_tokens: String`（默认 ""，serde(default) 迁移、validate 校验空或正整数）；session_env 经 push_non_empty 注入 `PAPER_REVIEW_LLM_MAX_TOKENS`；cargo 单测（迁移/校验/注入）。
+2. **前端**：主模型配置选项卡内 textbox，标签「max_tokens（最大token输出量）」；**旁边**帮助信息（hint 文本或 ⓘ 悬浮，含 ADR-0019 §2 四条：经典值 4096–8192、推理思考计入额度高思考建议 ≥16000（按 055 实测修订）、最大值因模型而异多数相近（引 055 实测端点上限）、留空跟随服务端默认易截断）；字段错误提示；保存持久化；mock 桥同步字段。
+3. **门禁与走查**：cargo test（基线 63 只增）、npm run build ✓；CDP 走查：输入/清空/非法值校验、保存后重开保留、帮助信息可见且数值与 055 一致；既有设置功能零回归。
+4. **文档**：design.md §10 同步。
+
+## 验收标准
+
+- 门禁全绿；走查证据存 scratch/；git status 仅 desktop/ 与 docs/design.md。
+
+## 禁区
+
+- 不改 CLI 业务逻辑（055 已实现）；不引入依赖；不 commit/push；不提问；帮助信息数值不得臆造（必须引 055 实测）。
+
+## 交付报告格式
+
+scratch/TASK-056-delivery.md：改动清单、门禁结果、走查实测、帮助信息最终文案、假设与待决。回复 ≤150 字。
