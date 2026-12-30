@@ -37,4 +37,4 @@ scratch/TASK-059-delivery.md：构建/装机取证、冒烟证据（含 json_sch
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过（重派轮，含 060 文案修复）。组长独立取证：注册表 DisplayVersion=0.1.2、主程序 FileVersion=0.1.2、安装目录 sidecar --version=0.1.2；独立抽查 events-single/batch：llm_finished calls=1、salvage_cause 零命中（json_schema 清洁首过实证）、导出命名正确、17 张截图齐全。门禁复跑记录齐全（pytest 871/cargo 69/build/ruff）；真实窗口六项+帮助禁词确认（设置模态唯一 DeepSeek 命中为用户配置模型芯片属用户数据，合理）；settings.dat 字节级还原 sha 一致；密钥扫描 0 命中；夹具原目录未写。备注：npm ci 因 dev 占用改 dry-run+ls 核验（合理替代，假设 1）；未推 tag/Release。提交：<hash>
+- [2026-12-30] 验收：通过（重派轮，含 060 文案修复）。组长独立取证：注册表 DisplayVersion=0.1.2、主程序 FileVersion=0.1.2、安装目录 sidecar --version=0.1.2；独立抽查 events-single/batch：llm_finished calls=1、salvage_cause 零命中（json_schema 清洁首过实证）、导出命名正确、17 张截图齐全。门禁复跑记录齐全（pytest 871/cargo 69/build/ruff）；真实窗口六项+帮助禁词确认（设置模态唯一 DeepSeek 命中为用户配置模型芯片属用户数据，合理）；settings.dat 字节级还原 sha 一致；密钥扫描 0 命中；夹具原目录未写。备注：npm ci 因 dev 占用改 dry-run+ls 核验（合理替代，假设 1）；未推 tag/Release。提交：01d38bd
