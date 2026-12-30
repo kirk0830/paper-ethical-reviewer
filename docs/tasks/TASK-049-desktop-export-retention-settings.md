@@ -46,4 +46,4 @@ ADR-0017 §2/§3/§5/§6 已裁定：设置页展示报告留底目录；操作�
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过。命令结果：cargo test 63 passed（基线 56，+7）、npm run build（tsc+vite）✓；组长独立浏览器走查（headless Edge CDP）：默认未勾选且控件隐藏、文件模式可编辑 placeholder「设置导出目录」、浏览选目录、report_exported 事件与状态行、文件夹模式锁定 placeholder「报告将自动保存在对应文件夹中」、取消勾选隐藏、export_fallback 警示 toast 且运行仍记成功、留底目录只读显示+说明文案+打开按钮、无控制台错误/外部请求。检查要点：export_args 四分支与 ADR-0017 一致、open_folder 仅 explorer 打开已校验目录、settings serde 默认迁移。备注：新增只读命令 get_reports_dir 为合理补充（假设 1 采纳）；走查脚本选页需按 URL 过滤并等待异步加载（scratch/task049-lead-check.mjs）。提交：<hash>
+- [2026-12-30] 验收：通过。命令结果：cargo test 63 passed（基线 56，+7）、npm run build（tsc+vite）✓；组长独立浏览器走查（headless Edge CDP）：默认未勾选且控件隐藏、文件模式可编辑 placeholder「设置导出目录」、浏览选目录、report_exported 事件与状态行、文件夹模式锁定 placeholder「报告将自动保存在对应文件夹中」、取消勾选隐藏、export_fallback 警示 toast 且运行仍记成功、留底目录只读显示+说明文案+打开按钮、无控制台错误/外部请求。检查要点：export_args 四分支与 ADR-0017 一致、open_folder 仅 explorer 打开已校验目录、settings serde 默认迁移。备注：新增只读命令 get_reports_dir 为合理补充（假设 1 采纳）；走查脚本选页需按 URL 过滤并等待异步加载（scratch/task049-lead-check.mjs）。提交：e5c1a0d
