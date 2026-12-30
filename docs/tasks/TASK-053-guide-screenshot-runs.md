@@ -1,36 +1,35 @@
-# TASK-053: 三种输入模式真实运行截图采集（使用向导素材）
+# TASK-053: 三模式教程截图采集（组长内置浏览器代截，用户授权）
 
 - 状态：Pending
-- 依赖：TASK-052（新文案/新设置页）、TASK-056（max_tokens 设置项就位；截图须反映最终 UI）
-- 派发对象：`-bqiao` 子代理（运行与截图，不改代码）
+- 依赖：TASK-052、TASK-056（最终 UI：新文案/四卡/max_tokens/分割线就位）
+- 执行者：**组长本人**（用户 2026-12-30 明确授权：替教程子代理在开工前用内置浏览器截图）；不派子代理
 
 ## 背景
 
-ADR-0018 §3：使用向导需图文并茂，截图来自单文件/单文件夹/批量三种输入各一次真实运行的过程截屏。本卡只运行与截图，产物在 scratch/task053/，不改任何仓库代码。
+ADR-0018 §3 使用向导需三模式图文并茂截图。原方案为子代理 tauri dev 真实窗口运行；用户建议改由组长用内置浏览器代截（更方便）。dev 预览 mock 桥纯浏览器侧：不读写真实 settings.dat、不调真实 LLM、不弹真实资源管理器——零用户数据风险，无需备份还原。截图为**演示数据**，054 教程须注明「截图为演示数据」。
 
-必读：AGENTS.md → RULES.md → docs/adr/0018-settings-tabs-usage-guide-wording.md §3 → docs/adr/0017-report-retention-export-batch-display.md（导出/表格行为）→ docs/guide/build.md（工具链）→ scratch/TASK-051-delivery.md §5（真实窗口 CDP 驱动与 settings 保护范本）。
+必读：docs/adr/0018-settings-tabs-usage-guide-wording.md §3 → docs/adr/0017-report-retention-export-batch-display.md → in-app-browser skill → scratch/TASK-052-delivery.md（新 ID 清单）→ scratch/TASK-056-delivery.md（max_tokens 与分割线）。
 
 ## 范围
 
-1. **环境**：用 `npm run tauri dev` 起真实窗口（前端含 052/056 新 UI；CLI 经 find_cli 命中 pixi 环境）；工具链按 build.md 激活。用户 settings.dat 已含证书——**启动前备份、结束后字节级还原**（sha256 校验，范本 TASK-051）；测试中如需改设置（勾选导出、按 TASK-055 实测推荐值设置 max_tokens 以力求报告无截断抢救标注）结束一律还原。
-2. **样本**：tests/fixtures/batch 的 scratch 副本构造三种输入：single/（仅正文 PDF）、classic/（正文+SI 平铺）、batch/（三个子文件夹）。严禁写入夹具原目录。
-3. **运行与截图**（每种模式一次完整真实运行，证书凭据来自设置，零系统环境变量）：
-   - 简单模式：输入单文件 + 勾选导出 + 选定导出目录 → 截①输入与导出控件（新文案）②运行中进度带③完成报告④资源管理器中导出文件（命名含正文前缀）；
-   - 经典模式：输入 classic 文件夹（导出锁定态）→ 截①输入与锁定 placeholder②运行中③完成报告④文件夹内 paper-ethical-review-<时间戳>.md；
-   - 高级模式：输入 batch 根目录 → 截①运行中四列表格（门控态）②完成态表格+选中行+报告区③报告切换④某篇文件夹内导出文件；
-   - 另截⑤设置页通用设置卡（留底目录+打开按钮）⑥混合结构报错提示（构造 mixed 目录触发，退出码 2 的日志/状态展示）。
-   - 截图窗口统一尺寸（建议 1440×900），PNG 存 scratch/task053/shots/，manifest.json 记录每张文件名/模式/步骤/要点。
-4. **如实记录**：若报告出现截断抢救标注，记录于交付报告（不隐瞒不修饰）；密钥不得入镜（避免截 API Key 明文区域；证书锁定态可截）。
-5. **清理**：关闭应用与资源管理器窗口、无残留进程；settings 还原证据。
+1. **环境**：vite dev（localhost:1420，组长自启自用）+ 内置浏览器（node_repl + in-app-browser SDK，复用用户已开面板）；1440×900 级视口。
+2. **三模式流程与截图**（mock 序列）：
+   - 简单模式：默认单篇序列，输入 `D:\Downloads\sample-paper.pdf`，勾选导出（`?mockExport=ok` 或 mock 设置 export_enabled）→ ①输入+导出控件（新文案、可编辑态）②运行中进度带③完成报告④导出成功状态行/日志（含导出路径与命名）；
+   - 经典模式：输入文件夹路径（mock path_kind=dir，单篇序列）→ ①输入+导出锁定态 placeholder②运行中完成报告④导出成功状态行（文件夹命名规则）；
+   - 高级模式：`?mockBatch=1`（3 篇含失败/partial）→ ①运行中四列表格门控态②完成态表格+选中行+报告区③报告切换④某篇「打开文件夹」日志；
+   - 补充：⑤设置通用卡（留底目录+打开按钮+**分割线**）⑥主模型卡（max_tokens textbox+帮助信息+分割线）。
+   - 「导出落盘」与「混合结构报错」两步不用浏览器截图：落盘以目录清单文本块呈现（可引 scratch/task051 真实冒烟产物路径）；混合结构报错文案直接引 `scratch/task051/smoke/mixed.log` 实测原文做文本块。
+3. **产物**：PNG ≥14 张存 `scratch/task053/shots/` + `manifest.json`（文件名/模式/步骤/要点/来源=dev 预览演示数据）。
+4. **复核**：截图不得含密钥明文；控制台无异常；真实 settings.dat 零触碰（mock 浏览器侧）。
 
 ## 验收标准
 
-- 三种模式运行成功证据（事件/日志）+ 截图清单齐全（≥14 张）+ manifest.json；settings 还原 sha256 一致；git status 零代码改动。
+- 截图清单与 manifest 齐全、覆盖三模式全流程与两个设置卡；054 可直接消费；git status 零代码改动。
 
 ## 禁区
 
-- 不改代码/不 commit/push；不写夹具原目录；不提问；真实 LLM 调用仅限短样本（已授权证书测试）。
+- 不改代码/不 commit/push；不碰真实 settings.dat；不调真实 LLM；不提问。
 
 ## 交付报告格式
 
-scratch/TASK-053-delivery.md：运行结果摘要、截图清单与 manifest 路径、截断观察、settings 还原证据、假设与待决。回复 ≤150 字。
+scratch/TASK-053-delivery.md：截图清单与 manifest 路径、每模式流程摘要、演示数据声明、假设与待决。
