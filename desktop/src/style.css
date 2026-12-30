@@ -737,6 +737,9 @@ select {
 
 .tabpanel--report {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background-color: var(--surface);
 }
 
@@ -779,6 +782,129 @@ select {
   font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
+}
+
+.empty--batch {
+  height: auto;
+}
+
+.progress-paper-name {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.batch-table-wrap {
+  flex: none;
+  max-height: 14rem;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--separator);
+  overflow-x: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.report-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.batch-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.batch-col--name {
+  width: 28%;
+}
+
+.batch-col--report {
+  width: 108px;
+}
+
+.batch-col--folder {
+  width: 124px;
+}
+
+.batch-table th,
+.batch-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--separator);
+  vertical-align: middle;
+}
+
+.batch-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.batch-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.batch-row[data-selected="true"] {
+  background-color: var(--surface-tint);
+}
+
+.batch-cell--name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.batch-cell--status {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.batch-status-text {
+  width: 100%;
+  height: 40px;
+  padding: 0;
+  line-height: 40px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  color: var(--text-secondary);
+}
+
+.batch-row[data-state="active"] .batch-status-text {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.batch-row[data-state="done"] .batch-status-text {
+  color: var(--success);
+}
+
+.batch-row[data-state="error"] .batch-status-text {
+  color: var(--danger);
+}
+
+.batch-row[data-state="partial"] .batch-status-text {
+  color: var(--warning);
+}
+
+.batch-cell--action {
+  white-space: nowrap;
+}
+
+.batch-cell--action .btn {
+  width: 100%;
+  height: 26px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
 }
 
 .report-view {
@@ -1629,6 +1755,10 @@ select {
   }
 
   .tabpanel--report {
+    overflow: visible;
+  }
+
+  .report-scroll {
     overflow: visible;
   }
 }

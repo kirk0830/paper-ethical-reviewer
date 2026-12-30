@@ -216,20 +216,48 @@
             aria-labelledby="tab-report"
             tabindex="0"
           >
-            <div id="report-empty" class="empty">
-              <span class="empty__icon" data-icon="doc" data-icon-size="48"></span>
-              <p class="empty__title">尚无审查报告</p>
-              <p class="empty__hint">
-                在左侧选择论文路径并点击「开始审查」，完成后报告将显示在这里。
-              </p>
+            <div id="batch-table-wrap" class="batch-table-wrap" hidden>
+              <table class="batch-table" aria-label="批量审查汇总">
+                <colgroup>
+                  <col class="batch-col--name" />
+                  <col class="batch-col--status" />
+                  <col class="batch-col--report" />
+                  <col class="batch-col--folder" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">文件夹名称</th>
+                    <th scope="col">审查状态</th>
+                    <th scope="col">显示报告</th>
+                    <th scope="col">打开文件夹</th>
+                  </tr>
+                </thead>
+                <tbody id="batch-tbody"></tbody>
+              </table>
             </div>
-            <div id="report-view" class="report-view" hidden>
-              <div class="report-meta">
-                <span id="report-id" class="chip chip--mono"></span>
-                <span id="report-dir" class="report-dir"></span>
-                <span id="report-risk" class="badge" hidden></span>
+            <div id="report-scroll" class="report-scroll">
+              <div id="report-empty" class="empty">
+                <span class="empty__icon" data-icon="doc" data-icon-size="48"></span>
+                <p class="empty__title">尚无审查报告</p>
+                <p class="empty__hint">
+                  在左侧选择论文路径并点击「开始审查」，完成后报告将显示在这里。
+                </p>
               </div>
-              <article id="report-content" class="prose"></article>
+              <div id="report-batch-empty" class="empty empty--batch" hidden>
+                <span class="empty__icon" data-icon="doc" data-icon-size="48"></span>
+                <p class="empty__title">批量审查</p>
+                <p class="empty__hint">
+                  点击表格中的『显示报告』查看对应报告
+                </p>
+              </div>
+              <div id="report-view" class="report-view" hidden>
+                <div class="report-meta">
+                  <span id="report-id" class="chip chip--mono"></span>
+                  <span id="report-dir" class="report-dir"></span>
+                  <span id="report-risk" class="badge" hidden></span>
+                </div>
+                <article id="report-content" class="prose"></article>
+              </div>
             </div>
           </div>
 
@@ -262,7 +290,10 @@
       </main>
 
       <section class="progress-band" aria-labelledby="status-title">
-        <h2 class="card__title" id="status-title">工作进度</h2>
+        <h2 class="card__title" id="status-title">
+          <span>工作进度</span>
+          <span id="progress-paper-name" class="progress-paper-name" hidden></span>
+        </h2>
         <ol class="steps" id="steps" aria-label="运行步骤">
           <li class="step" data-step="extract" data-state="pending">
             <span class="step__label">文本抽取</span>

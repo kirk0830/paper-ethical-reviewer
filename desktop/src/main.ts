@@ -76,8 +76,13 @@ const tabLog = byId<HTMLButtonElement>('tab-log');
 const copyReportBtn = byId<HTMLButtonElement>('copy-report-btn');
 const panelReport = byId<HTMLDivElement>('panel-report');
 const panelLog = byId<HTMLDivElement>('panel-log');
+const batchTableWrap = byId<HTMLDivElement>('batch-table-wrap');
+const batchTbody = byId<HTMLTableSectionElement>('batch-tbody');
+const reportScroll = byId<HTMLDivElement>('report-scroll');
 const reportEmpty = byId<HTMLDivElement>('report-empty');
+const reportBatchEmpty = byId<HTMLDivElement>('report-batch-empty');
 const reportView = byId<HTMLDivElement>('report-view');
+const progressPaperNameEl = byId<HTMLSpanElement>('progress-paper-name');
 const reportIdEl = byId<HTMLSpanElement>('report-id');
 const reportDirEl = byId<HTMLSpanElement>('report-dir');
 const reportRiskEl = byId<HTMLSpanElement>('report-risk');
@@ -194,6 +199,27 @@ let running = false;
 let runKind: RunKind = 'review';
 let runFinishedSeen = false;
 let currentReportDir = '';
+
+type BatchRowState = 'pending' | 'active' | 'done' | 'error' | 'partial';
+
+interface BatchRow {
+  paperId: string;
+  name: string;
+  sourceDir: string;
+  status: string;
+  state: BatchRowState;
+  reportDir: string;
+  reportReady: boolean;
+  rowEl: HTMLTableRowElement;
+  nameCell: HTMLTableCellElement;
+  statusText: HTMLDivElement;
+  reportBtn: HTMLButtonElement;
+  folderBtn: HTMLButtonElement;
+}
+
+let batchMode = false;
+let batchRows: BatchRow[] = [];
+let batchCurrentPaperId = '';
 
 let currentSettings: Settings | null = null;
 let settingsOpener: HTMLElement | null = null;
@@ -936,9 +962,11 @@ function stopElapsed(): void {
 
 function hideReport(): void {
   reportView.hidden = true;
-  reportEmpty.hidden = false;
+  reportEmpty.hidden = batchMode;
+  reportBatchEmpty.hidden = !batchMode;
   copyReportBtn.hidden = true;
   currentReportDir = '';
+  clearSelectedBatchRow();
 }
 
 function updateActionButtons(): void {
@@ -1042,7 +1070,7 @@ function activateTab(name: TabName, focus = false): void {
   panelReport.hidden = !isReport;
   panelLog.hidden = isReport;
   if (isReport) {
-    panelReport.scrollTop = 0;
+    reportScroll.scrollTop = 0;
   } else if (logStick) {
     logPanel.scrollTop = logPanel.scrollHeight;
   }
@@ -1074,13 +1102,144 @@ async function showReport(dir: string, paperId: string): Promise<void> {
       reportRiskEl.textContent = '';
     }
     reportEmpty.hidden = true;
+    reportBatchEmpty.hidden = true;
     reportView.hidden = false;
     currentReportDir = dir;
     copyReportBtn.hidden = false;
     activateTab('report');
-    panelReport.scrollTop = 0;
+    reportScroll.scrollTop = 0;
   } catch (error) {
     appendLog(`[错误] 读取报告失败：${errorMessage(error)}`);
+  }
+}
+
+// ---------- Batch summary table ----------
+
+function resetBatchState(): void {
+  batchMode = false;
+  batchRows = [];
+  batchCurrentPaperId = '';
+  batchTbody.replaceChildren();
+  batchTableWrap.hidden = true;
+  progressPaperNameEl.textContent = '';
+  progressPaperNameEl.hidden = true;
+  progressPaperNameEl.removeAttribute('title');
+}
+
+function ensureBatchRow(paperId: string): BatchRow {
+  const existing = batchRows.find((item) => item.paperId === paperId);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const rowEl = document.createElement('tr');
+  rowEl.className = 'batch-row';
+  rowEl.dataset.paperId = paperId;
+  rowEl.dataset.state = 'pending';
+  const nameCell = document.createElement('td');
+  nameCell.className = 'batch-cell batch-cell--name';
+  nameCell.textContent = paperId;
+  const statusCell = document.createElement('td');
+  statusCell.className = 'batch-cell batch-cell--status';
+  const statusText = document.createElement('div');
+  statusText.className = 'batch-status-text';
+  statusText.textContent = '等待中';
+  statusCell.appendChild(statusText);
+  const reportCell = document.createElement('td');
+  reportCell.className = 'batch-cell batch-cell--action';
+  const reportBtn = document.createElement('button');
+  reportBtn.type = 'button';
+  reportBtn.className = 'btn btn--secondary btn--sm';
+  reportBtn.innerHTML = icon('doc', 12) + '<span>显示报告</span>';
+  reportBtn.disabled = true;
+  reportCell.appendChild(reportBtn);
+  const folderCell = document.createElement('td');
+  folderCell.className = 'batch-cell batch-cell--action';
+  const folderBtn = document.createElement('button');
+  folderBtn.type = 'button';
+  folderBtn.className = 'btn btn--secondary btn--sm';
+  folderBtn.innerHTML = icon('folder', 12) + '<span>打开文件夹</span>';
+  folderCell.appendChild(folderBtn);
+  rowEl.append(nameCell, statusCell, reportCell, folderCell);
+  batchTbody.appendChild(rowEl);
+  const row: BatchRow = {
+    paperId,
+    name: paperId,
+    sourceDir: '',
+    status: '等待中',
+    state: 'pending',
+    reportDir: '',
+    reportReady: false,
+    rowEl,
+    nameCell,
+    statusText,
+    reportBtn,
+    folderBtn,
+  };
+  reportBtn.addEventListener('click', () => {
+    void showBatchReport(row);
+  });
+  folderBtn.addEventListener('click', () => {
+    void openBatchFolder(row);
+  });
+  batchRows.push(row);
+  renderBatchRow(row);
+  return row;
+}
+
+function renderBatchRow(row: BatchRow): void {
+  row.rowEl.dataset.state = row.state;
+  row.nameCell.textContent = row.name;
+  row.nameCell.title = row.sourceDir.length > 0 ? row.sourceDir : row.name;
+  row.statusText.textContent = row.status;
+  row.statusText.title = row.status;
+  row.statusText.scrollLeft = 0;
+  row.reportBtn.disabled = !row.reportReady;
+  row.reportBtn.title = row.reportReady ? '' : '该篇报告尚未写入';
+  row.folderBtn.title = row.sourceDir;
+}
+
+function clearSelectedBatchRow(): void {
+  for (const row of batchRows) {
+    row.rowEl.removeAttribute('data-selected');
+  }
+}
+
+function updateCurrentBatchStatus(
+  status: string,
+  state: BatchRowState,
+): void {
+  if (!batchMode || batchCurrentPaperId.length === 0) {
+    return;
+  }
+  const row = ensureBatchRow(batchCurrentPaperId);
+  row.status = status;
+  row.state = state;
+  renderBatchRow(row);
+}
+
+async function showBatchReport(row: BatchRow): Promise<void> {
+  if (!row.reportReady || row.reportDir.length === 0) {
+    return;
+  }
+  clearSelectedBatchRow();
+  row.rowEl.dataset.selected = 'true';
+  await showReport(row.reportDir, row.paperId);
+}
+
+async function openBatchFolder(row: BatchRow): Promise<void> {
+  if (row.sourceDir.length === 0) {
+    const message = `源文件夹尚未就绪：${row.paperId}`;
+    showToast('打开文件夹失败：源文件夹尚未就绪', 'error');
+    appendLog(`[错误] ${message}`);
+    return;
+  }
+  try {
+    await invoke<void>('open_folder', { path: row.sourceDir });
+    appendLog(`[文件夹] 已打开：${row.sourceDir}`);
+  } catch (error) {
+    const message = errorMessage(error);
+    showToast(`打开文件夹失败：${message}`, 'error');
+    appendLog(`[错误] 打开文件夹失败：${message}`);
   }
 }
 
@@ -1111,6 +1270,7 @@ async function startRun(kind: RunKind): Promise<void> {
   lastRunError = '';
   lastRunSucceeded = false;
   runDetails = {};
+  resetBatchState();
   resetSteps(kind);
   renderDetails();
   hideReport();
@@ -1159,17 +1319,49 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
   switch (payload.event) {
     case 'run_started': {
       const count = Number(payload.count ?? 0);
+      resetBatchState();
+      if (runKind === 'review' && count > 1) {
+        batchMode = true;
+        batchTableWrap.hidden = false;
+        hideReport();
+        const papers = Array.isArray(payload.papers) ? payload.papers : [];
+        for (const item of papers) {
+          const paperId = String(item ?? '');
+          if (paperId.length > 0) {
+            ensureBatchRow(paperId);
+          }
+        }
+      }
       setStatusLine(`开始运行，共 ${count} 篇论文`);
       break;
     }
     case 'paper_started': {
       const paperId = String(payload.paper_id ?? '');
+      const sourceName = String(payload.source_name ?? '').trim();
+      const sourceDir = String(payload.source_dir ?? '').trim();
       if (runKind === 'review') {
         clearPerPaperDetails();
         resetSteps('review');
       }
       runDetails.paper = paperId;
       renderDetails();
+      if (batchMode) {
+        batchCurrentPaperId = paperId;
+        const row = ensureBatchRow(paperId);
+        if (sourceName.length > 0) {
+          row.name = sourceName;
+        }
+        if (sourceDir.length > 0) {
+          row.sourceDir = sourceDir;
+        }
+        row.status = `开始处理论文：${paperId}`;
+        row.state = 'active';
+        renderBatchRow(row);
+        const displayName = row.name.length > 0 ? row.name : paperId;
+        progressPaperNameEl.textContent = `— ${displayName}`;
+        progressPaperNameEl.title = displayName;
+        progressPaperNameEl.hidden = false;
+      }
       setStatusLine(`开始处理论文：${paperId}`);
       break;
     }
@@ -1178,6 +1370,7 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       runDetails.file = file;
       renderDetails();
       setStep('extract', 'active');
+      updateCurrentBatchStatus(`正在抽取文本：${file}`, 'active');
       setStatusLine(`正在抽取文本：${file}`);
       break;
     }
@@ -1197,9 +1390,9 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
         setStep('llm', 'skip');
         setStep('report', 'skip');
       }
-      setStatusLine(
-        `抽取完成：${file}（后端 ${backend}，${cacheText}，${pages} 页）`,
-      );
+      const extractText = `抽取完成：${file}（后端 ${backend}，${cacheText}，${pages} 页）`;
+      updateCurrentBatchStatus(extractText, 'active');
+      setStatusLine(extractText);
       break;
     }
     case 'llm_started': {
@@ -1212,6 +1405,7 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       } else {
         setStep('llm', 'active');
       }
+      updateCurrentBatchStatus(`正在准备 LLM 审查：模型 ${model}`, 'active');
       setStatusLine(`正在准备 LLM 审查：模型 ${model}`);
       break;
     }
@@ -1222,11 +1416,16 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
         applyBatchPlan(Math.floor(batches));
         runDetails.mode = 'map-reduce';
         renderDetails();
+        updateCurrentBatchStatus(
+          `已规划分批审查：共 ${Math.floor(batches)} 批`,
+          'active',
+        );
         setStatusLine(`已规划分批审查：共 ${Math.floor(batches)} 批`);
       } else if (mode === 'single') {
         ensureSingleLlmStep();
         runDetails.mode = 'single';
         renderDetails();
+        updateCurrentBatchStatus('采用单次审查模式', 'active');
         setStatusLine('采用单次审查模式');
       }
       break;
@@ -1242,6 +1441,10 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       runDetails.batch = `第 ${index}/${total} 批${targetText}`;
       renderDetails();
       setStep(`llm-${index}`, 'active');
+      updateCurrentBatchStatus(
+        `正在审查第 ${index}/${total} 批${targetText}`,
+        'active',
+      );
       setStatusLine(`正在审查第 ${index}/${total} 批${targetText}`);
       break;
     }
@@ -1257,12 +1460,13 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       }
       if (detail.length > 0) {
         const hasBatchNo = detail.includes(`第 ${index}/${total} 批`);
-        setStatusLine(
-          hasBatchNo ? detail : `第 ${index}/${total} 批：${detail}`,
-        );
+        const text = hasBatchNo ? detail : `第 ${index}/${total} 批：${detail}`;
+        updateCurrentBatchStatus(text, 'active');
+        setStatusLine(text);
         runDetails.batch = detail;
       } else {
         const label = `第 ${index}/${total} 批（${batchPhaseLabel(phase)}）`;
+        updateCurrentBatchStatus(label, 'active');
         setStatusLine(label);
         runDetails.batch = label;
       }
@@ -1298,6 +1502,7 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       }
       runDetails.batch = summary;
       renderDetails();
+      updateCurrentBatchStatus(summary, 'active');
       setStatusLine(summary);
       break;
     }
@@ -1308,9 +1513,9 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       setStep('merge', 'active');
       runDetails.batch = `合并中（成功 ${succeeded}/${total} 批）`;
       renderDetails();
-      setStatusLine(
-        `正在合并各批次审查结果（成功 ${succeeded}/${total} 批）`,
-      );
+      const mergeText = `正在合并各批次审查结果（成功 ${succeeded}/${total} 批）`;
+      updateCurrentBatchStatus(mergeText, 'active');
+      setStatusLine(mergeText);
       break;
     }
     case 'merge_finished': {
@@ -1320,7 +1525,9 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
         ? '合并完成（已采用规则兜底合并）'
         : '合并完成';
       renderDetails();
-      setStatusLine(`合并完成${fallback ? '（已采用规则兜底合并）' : ''}`);
+      const mergeDoneText = `合并完成${fallback ? '（已采用规则兜底合并）' : ''}`;
+      updateCurrentBatchStatus(mergeDoneText, 'active');
+      setStatusLine(mergeDoneText);
       break;
     }
     case 'llm_finished': {
@@ -1345,10 +1552,11 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       } else {
         setStep('llm', 'done');
       }
-      setStatusLine(
+      const llmDoneText =
         `LLM 审查完成（模式 ${mode}，调用 ${calls} 次，` +
-          `prompt ${promptTokens} / completion ${completionTokens} tokens）`,
-      );
+        `prompt ${promptTokens} / completion ${completionTokens} tokens）`;
+      updateCurrentBatchStatus(llmDoneText, 'active');
+      setStatusLine(llmDoneText);
       break;
     }
     case 'report_written': {
@@ -1356,7 +1564,16 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       const dir = String(payload.report_dir ?? '');
       setStep('report', 'done');
       setStatusLine(`报告已写入：${paperId}`);
-      await showReport(dir, paperId);
+      if (batchMode) {
+        const row = ensureBatchRow(paperId);
+        row.reportDir = dir;
+        row.reportReady = true;
+        row.status = `报告已写入：${paperId}`;
+        row.state = 'done';
+        renderBatchRow(row);
+      } else {
+        await showReport(dir, paperId);
+      }
       break;
     }
     case 'report_exported': {
@@ -1378,6 +1595,15 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       const status = String(payload.status ?? '');
       runDetails.paper = paperId;
       renderDetails();
+      if (batchMode) {
+        const row = batchRows.find((item) => item.paperId === paperId);
+        if (row !== undefined) {
+          const ok = status === 'ok';
+          row.status = ok ? '报告已写入' : `论文处理完成：${status}`;
+          row.state = ok ? 'done' : 'error';
+          renderBatchRow(row);
+        }
+      }
       setStatusLine(`论文处理完成：${paperId}（${status}）`);
       break;
     }
@@ -1387,6 +1613,16 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       const partial = payload.partial === true;
       runDetails.paper = paperId;
       renderDetails();
+      if (batchMode) {
+        const row = batchRows.find((item) => item.paperId === paperId);
+        if (row !== undefined) {
+          row.status = partial
+            ? `部分审查完成（存在未覆盖页）：${error}`
+            : `论文处理失败：${paperId}：${error}`;
+          row.state = partial ? 'partial' : 'error';
+          renderBatchRow(row);
+        }
+      }
       if (partial) {
         for (const node of allStepNodes()) {
           if (node.dataset.state === 'active') {
@@ -1417,6 +1653,15 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       runFinishedSeen = true;
       stopElapsed();
       finalizeSteps(failed, cancelled);
+      if (batchMode && cancelled) {
+        for (const row of batchRows) {
+          if (row.state === 'active') {
+            row.status = '已取消';
+            row.state = 'error';
+            renderBatchRow(row);
+          }
+        }
+      }
       const suffix = cancelled ? '（已取消）' : '';
       if (partialFailure) {
         setStatusLine(

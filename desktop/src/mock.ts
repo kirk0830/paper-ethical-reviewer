@@ -33,6 +33,7 @@ const MOCK_EXPORT_DIR = 'D:\\Downloads\\exports';
 const URL_PARAMS = new URLSearchParams(window.location.search);
 const MOCK_PARTIAL = URL_PARAMS.get('mockPartial') === '1';
 const MOCK_FIRST_CACHE = URL_PARAMS.get('firstCache') === '1';
+const MOCK_BATCH = URL_PARAMS.get('mockBatch') === '1';
 const MOCK_EXPORT_MODE = URL_PARAMS.get('mockExport') ?? '';
 
 function defaultOcr(): OcrConfig {
@@ -596,6 +597,275 @@ function runReviewSequence(): void {
   }
 }
 
+interface MockBatchPaper {
+  id: string;
+  name: string;
+  dir: string;
+  reportDir: string;
+  outcome: 'ok' | 'failed' | 'partial';
+}
+
+const MOCK_BATCH_PAPERS: MockBatchPaper[] = [
+  {
+    id: 'batch-paper-0001',
+    name: 'paper-1',
+    dir: 'D:\\Downloads\\batch\\paper-1',
+    reportDir: 'D:\\Downloads\\reports\\batch-paper-0001',
+    outcome: 'ok',
+  },
+  {
+    id: 'batch-paper-0002',
+    name: 'paper-2',
+    dir: 'D:\\Downloads\\batch\\paper-2',
+    reportDir: '',
+    outcome: 'failed',
+  },
+  {
+    id: 'batch-paper-0003',
+    name: 'paper-3',
+    dir: 'D:\\Downloads\\batch\\paper-3',
+    reportDir: 'D:\\Downloads\\reports\\batch-paper-0003-partial',
+    outcome: 'partial',
+  },
+];
+
+function runBatchReviewSequence(): void {
+  const model = settings.selected_model;
+  const pageSets: number[][] = [
+    [1, 2, 3, 4],
+    [5, 6, 7, 8],
+    [9, 10, 11, 12],
+  ];
+  const steps: Array<[number, () => void]> = [];
+  const push = (delay: number, action: () => void): void => {
+    steps.push([delay, action]);
+  };
+  const emitEvent = (payload: Record<string, unknown>): void => {
+    emit('run-event', payload);
+  };
+
+  push(0, () => {
+    log('启动 CLI：类型=review PID=4545 程序=paper-review.exe（浏览器模拟·批量）');
+    emitEvent({
+      event: 'run_started',
+      count: MOCK_BATCH_PAPERS.length,
+      papers: MOCK_BATCH_PAPERS.map((paper) => paper.id),
+    });
+  });
+
+  for (const paper of MOCK_BATCH_PAPERS) {
+    push(350, () => {
+      log(`discover: 论文 ${paper.name}（${paper.id}）`);
+      emitEvent({
+        event: 'paper_started',
+        paper_id: paper.id,
+        source_name: paper.name,
+        source_dir: paper.dir,
+        files: ['main.pdf', 'supporting_information.pdf'],
+      });
+    });
+
+    if (paper.outcome === 'failed') {
+      push(150, () => {
+        log(`extract: 开始抽取文本 main.pdf（${paper.name}）`);
+        emitEvent({
+          event: 'extract_started',
+          paper_id: paper.id,
+          file: 'main.pdf',
+        });
+      });
+      push(500, () => {
+        const error = '文本抽取失败：PDF 已加密，无法读取内容';
+        log(`[错误] 论文处理失败：${paper.id}：${error}`);
+        emitEvent({
+          event: 'paper_failed',
+          paper_id: paper.id,
+          error,
+          partial: false,
+        });
+      });
+      continue;
+    }
+
+    if (paper.outcome === 'partial') {
+      push(150, () => {
+        log(`extract: 开始抽取文本 main.pdf（${paper.name}）`);
+        emitEvent({
+          event: 'extract_started',
+          paper_id: paper.id,
+          file: 'main.pdf',
+        });
+      });
+      push(500, () => {
+        log('extract: 完成（local_pypdfium2，12 页）');
+        emitEvent({
+          event: 'extract_finished',
+          paper_id: paper.id,
+          file: 'main.pdf',
+          backend: 'local_pypdfium2',
+          cache_hit: false,
+          pages: 12,
+        });
+      });
+      push(150, () => {
+        log('llm: 准备审查，模型 ' + model);
+        emitEvent({ event: 'llm_started', model });
+      });
+      push(150, () => {
+        log('llm: 切分为 3 批（map-reduce）');
+        emitEvent({ event: 'llm_plan', mode: 'map-reduce', batches: 3 });
+      });
+      for (let index = 1; index <= 3; index += 1) {
+        const failedBatch = index === 2;
+        push(120, () => {
+          log(`llm: 第 ${index}/3 批开始（main.pdf）`);
+          emitEvent({
+            event: 'batch_started',
+            index,
+            total: 3,
+            document: 'main.pdf',
+            pages: pageSets[index - 1],
+            cached_hint: false,
+          });
+        });
+        push(420, () => {
+          if (failedBatch) {
+            log(`llm: 第 ${index}/3 批审查失败，继续后续批次`);
+          }
+          emitEvent({
+            event: 'batch_finished',
+            index,
+            total: 3,
+            status: failedBatch ? 'failed' : 'ok',
+            pages: pageSets[index - 1],
+            issues: failedBatch ? 0 : 1,
+          });
+        });
+      }
+      push(150, () => {
+        log('llm: 合并批次结果（成功 2/3 批，失败 1 批）');
+        emitEvent({
+          event: 'merge_started',
+          total: 3,
+          succeeded: 2,
+          failed: 1,
+        });
+      });
+      push(350, () => {
+        emitEvent({ event: 'merge_finished', fallback: false });
+      });
+      push(150, () => {
+        log('llm: 完成（map-reduce，3 次调用，28120/2380 tokens）');
+        emitEvent({
+          event: 'llm_finished',
+          mode: 'map-reduce',
+          calls: 3,
+          prompt_tokens: 28120,
+          completion_tokens: 2380,
+        });
+      });
+      push(250, () => {
+        log('report: 写入 ' + paper.reportDir);
+        emitEvent({
+          event: 'report_written',
+          paper_id: paper.id,
+          report_dir: paper.reportDir,
+        });
+      });
+      push(250, () => {
+        const error = '部分批次审查失败，未覆盖：第 2/3 批（main.pdf 第 5–8 页）';
+        log(`[提示] 部分审查完成：${paper.id}，已生成部分报告`);
+        emitEvent({
+          event: 'paper_failed',
+          paper_id: paper.id,
+          error,
+          partial: true,
+          report_dir: paper.reportDir,
+        });
+      });
+      continue;
+    }
+
+    push(150, () => {
+      log(`extract: 开始抽取文本 main.pdf（${paper.name}）`);
+      emitEvent({
+        event: 'extract_started',
+        paper_id: paper.id,
+        file: 'main.pdf',
+      });
+    });
+    push(500, () => {
+      log('extract: 完成（local_pypdfium2，8 页）');
+      emitEvent({
+        event: 'extract_finished',
+        paper_id: paper.id,
+        file: 'main.pdf',
+        backend: 'local_pypdfium2',
+        cache_hit: false,
+        pages: 8,
+      });
+    });
+    push(150, () => {
+      log('llm: 准备审查，模型 ' + model);
+      emitEvent({ event: 'llm_started', model });
+    });
+    push(150, () => {
+      log('llm: 采用单次审查模式');
+      emitEvent({ event: 'llm_plan', mode: 'single', batches: 1 });
+    });
+    push(500, () => {
+      log('llm: 完成（single，1 次调用，18234/1420 tokens）');
+      emitEvent({
+        event: 'llm_finished',
+        mode: 'single',
+        calls: 1,
+        prompt_tokens: 18234,
+        completion_tokens: 1420,
+      });
+    });
+    push(250, () => {
+      log('report: 写入 ' + paper.reportDir);
+      emitEvent({
+        event: 'report_written',
+        paper_id: paper.id,
+        report_dir: paper.reportDir,
+      });
+    });
+    push(200, () => {
+      if (settings.export_enabled) {
+        const exportPath =
+          paper.dir + '\\paper-ethical-review-20261230-101500.md';
+        log('export: 已导出 ' + exportPath);
+        emitEvent({
+          event: 'report_exported',
+          paper_id: paper.id,
+          path: exportPath,
+        });
+      }
+    });
+    push(200, () => {
+      emitEvent({
+        event: 'paper_finished',
+        paper_id: paper.id,
+        status: 'ok',
+      });
+    });
+  }
+
+  push(250, () => {
+    log('运行结束：成功 1 篇，失败 2 篇');
+    emitEvent({ event: 'run_finished', ok: 1, failed: 2, cancelled: false });
+    running = false;
+    emit('run-exit', { kind: 'review', code: 1, cancelled: false });
+  });
+
+  let offset = 0;
+  for (const [delay, action] of steps) {
+    offset += delay;
+    later(offset, action);
+  }
+}
+
 function runExtractSequence(): void {
   const steps: Array<[number, () => void]> = [
     [0, () => {
@@ -706,7 +976,11 @@ export async function mockInvoke<T>(
       cancelled = false;
       mockInputPath = String(args?.path ?? '');
       if (cmd === 'start_review') {
-        runReviewSequence();
+        if (MOCK_BATCH) {
+          runBatchReviewSequence();
+        } else {
+          runReviewSequence();
+        }
       } else {
         runExtractSequence();
       }
@@ -727,11 +1001,14 @@ export async function mockInvoke<T>(
     case 'read_report_markdown': {
       await delay(120);
       const reportDir = String(args?.reportDir ?? args?.report_dir ?? '');
-      return (
-        reportDir.includes('partial')
-          ? SAMPLE_PARTIAL_REPORT_MARKDOWN
-          : SAMPLE_REPORT_MARKDOWN
-      ) as T;
+      const batchMatch = /batch-paper-\d+/.exec(reportDir);
+      const base = reportDir.includes('partial')
+        ? SAMPLE_PARTIAL_REPORT_MARKDOWN
+        : SAMPLE_REPORT_MARKDOWN;
+      if (batchMatch !== null) {
+        return base.split(MOCK_PAPER_ID).join(batchMatch[0]) as T;
+      }
+      return base as T;
     }
     default:
       throw new Error(`未知命令：${cmd}`);
