@@ -4,7 +4,7 @@
 
 - 仓库：<https://github.com/kirk0830/paper-ethical-reviewer>
 - 形态：Python CLI（`paper-review`，唯一业务核心）+ Tauri 2 桌面壳（Windows 安装包内附 CLI sidecar）。
-- 当前版本：v0.1.1。**主审查流程仅支持 PDF 输入**，其它格式暂不支持。
+- 当前版本：v0.1.2。**主审查流程仅支持 PDF 输入**，其它格式暂不支持。
 
 ## 功能特性
 
