@@ -29,6 +29,7 @@ export interface Settings {
   selected_model: string;
   selected_effort: string;
   selected_context_window: string;
+  max_tokens: string;
   ocr: OcrConfig;
   vision_enabled: boolean;
   vision_dpi: number;

@@ -142,6 +142,8 @@ const forensicsVisionBaseUrlInput = byId<HTMLInputElement>(
 const forensicsVisionModelInput = byId<HTMLInputElement>(
   'forensics-vision-model-input',
 );
+const maxTokensInput = byId<HTMLInputElement>('max-tokens-input');
+const maxTokensError = byId<HTMLParagraphElement>('max-tokens-error');
 const cacheDirInput = byId<HTMLInputElement>('cache-dir-input');
 const cacheDirBrowseBtn = byId<HTMLButtonElement>('cache-dir-browse-btn');
 const retentionDirInput = byId<HTMLInputElement>('retention-dir-input');
@@ -483,6 +485,7 @@ function cloneSettings(value: Settings): Settings {
     selected_model: value.selected_model,
     selected_effort: value.selected_effort,
     selected_context_window: value.selected_context_window,
+    max_tokens: value.max_tokens,
     ocr: {
       mode: value.ocr.mode,
       cloud_provider: value.ocr.cloud_provider,
@@ -630,7 +633,7 @@ function renderExportControls(): void {
   exportDirInput.value = isDir ? '' : (settings?.export_dir ?? '');
   exportHint.textContent = isDir
     ? '文件夹输入时将自动保存审查报告到每篇论文所在文件夹。'
-    : '仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。';
+    : '仅导出审查报告到指定目录；report.json / llm_raw.txt 只留底不导出。';
 }
 
 async function refreshPathKind(): Promise<void> {
@@ -1776,6 +1779,35 @@ function hideSettingsError(): void {
   settingsError.hidden = true;
 }
 
+function showMaxTokensError(message: string): void {
+  maxTokensError.textContent = message;
+  maxTokensError.hidden = false;
+  maxTokensInput.classList.add('is-invalid');
+  maxTokensInput.setAttribute('aria-invalid', 'true');
+}
+
+function clearMaxTokensError(): void {
+  maxTokensError.textContent = '';
+  maxTokensError.hidden = true;
+  maxTokensInput.classList.remove('is-invalid');
+  maxTokensInput.removeAttribute('aria-invalid');
+}
+
+function validateMaxTokensField(): boolean {
+  const raw = maxTokensInput.value.trim();
+  const valid =
+    raw.length === 0 ||
+    (/^\d+$/.test(raw) &&
+      Number.isSafeInteger(Number(raw)) &&
+      Number(raw) > 0);
+  if (valid) {
+    clearMaxTokensError();
+    return true;
+  }
+  showMaxTokensError('max_tokens 须留空或填写正整数（如 16000）');
+  return false;
+}
+
 function showModelFormError(message: string): void {
   modelFormError.textContent = message;
   modelFormError.hidden = false;
@@ -2118,6 +2150,8 @@ function applySettingsToModal(settings: Settings): void {
   forensicsEnabledInput.checked = settings.forensics_enabled;
   forensicsVisionBaseUrlInput.value = settings.forensics_vision_base_url;
   forensicsVisionModelInput.value = settings.forensics_vision_model;
+  maxTokensInput.value = settings.max_tokens;
+  clearMaxTokensError();
   cacheDirInput.value = settings.cache_dir;
   renderHomeControls();
   updateGlobalStatus();
@@ -2163,6 +2197,7 @@ function buildSettingsFromModal(): Settings {
     selected_model: modalSelectedModel,
     selected_effort: modalSelectedEffort,
     selected_context_window: modalSelectedContext,
+    max_tokens: maxTokensInput.value.trim(),
     ocr,
     vision_enabled: visionEnabledInput.checked,
     vision_dpi: Number(visionDpiSelect.value),
@@ -2267,6 +2302,8 @@ function closeSettings(): void {
   apiKeyInput.value = '';
   mineruTokenInput.value = '';
   paddleKeyInput.value = '';
+  maxTokensInput.value = '';
+  clearMaxTokensError();
   cacheDirInput.value = '';
   retentionDirInput.value = '';
   apiKeyInput.type = 'password';
@@ -2336,6 +2373,11 @@ async function handleUninstallCertificate(): Promise<void> {
 
 async function saveSettings(): Promise<void> {
   hideSettingsError();
+  if (!validateMaxTokensField()) {
+    activateSettingsTab(1);
+    maxTokensInput.focus();
+    return;
+  }
   const settings = buildSettingsFromModal();
   settingsSaveBtn.disabled = true;
   settingsSaveBtn.classList.add('is-loading');
@@ -2554,6 +2596,10 @@ function wireEvents(): void {
     currentSettings.export_dir = exportDirInput.value.trim();
     exportDirInput.value = currentSettings.export_dir;
     persistSelection();
+  });
+
+  maxTokensInput.addEventListener('input', () => {
+    clearMaxTokensError();
   });
 
   exportDirBrowseBtn.addEventListener('click', () => {

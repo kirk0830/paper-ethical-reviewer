@@ -82,6 +82,6 @@
 | [TASK-053](TASK-053-guide-screenshot-runs.md) | 三模式教程截图采集（组长内置浏览器代截，用户授权；演示数据声明） | TASK-052、056 | Pending |
 | [TASK-054](TASK-054-usage-guide-modal.md) | 使用向导按钮与三选项卡图文模态（ADR-0018） | TASK-052、053 | Pending |
 | [TASK-055](TASK-055-max-tokens-probe-backend.md) | 截断排查实测（证书探针）与 max_tokens 参数化 CLI/env/配置（ADR-0019，与 052 并行） | TASK-045 | Accepted |
-| [TASK-056](TASK-056-desktop-max-tokens-setting.md) | 桌面 max_tokens textbox 与经典值/最大值帮助信息、Rust 注入（ADR-0019） | TASK-052、055 | Pending |
+| [TASK-056](TASK-056-desktop-max-tokens-setting.md) | 桌面 max_tokens textbox 与经典值/最大值帮助信息、Rust 注入（ADR-0019） | TASK-052、055 | Accepted |
 | [TASK-057](TASK-057-single-nested-lift-salvage-cause.md) | single 嵌套上移与抢救原因标注区分（ADR-0020，与 056 并行） | TASK-055 | Pending |
 

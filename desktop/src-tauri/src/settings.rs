@@ -121,6 +121,8 @@ pub struct Settings {
     #[serde(default)]
     pub selected_context_window: String,
     #[serde(default)]
+    pub max_tokens: String,
+    #[serde(default)]
     pub ocr: OcrConfig,
     #[serde(default = "default_vision_enabled")]
     pub vision_enabled: bool,
@@ -153,6 +155,7 @@ impl Default for Settings {
             selected_model: String::new(),
             selected_effort: String::new(),
             selected_context_window: String::new(),
+            max_tokens: String::new(),
             ocr: OcrConfig::default(),
             vision_enabled: true,
             vision_dpi: DEFAULT_VISION_DPI,
@@ -234,6 +237,17 @@ fn choice(value: &str, valid: &[&str], default: &str) -> String {
     }
 }
 
+fn normalize_max_tokens(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    match trimmed.parse::<u64>() {
+        Ok(value) if value > 0 => Ok(value.to_string()),
+        _ => Err("max_tokens 必须为空或正整数".to_string()),
+    }
+}
+
 fn normalize_vision_dpi(value: u32) -> u32 {
     if VALID_VISION_DPIS.contains(&value) {
         value
@@ -269,6 +283,7 @@ fn normalize_ocr(ocr: OcrConfig) -> OcrConfig {
 pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let base_url = settings.base_url.trim().to_string();
     let api_key = settings.api_key;
+    let max_tokens = normalize_max_tokens(&settings.max_tokens)?;
     let ocr = normalize_ocr(settings.ocr);
     let vision_enabled = settings.vision_enabled;
     let vision_dpi = normalize_vision_dpi(settings.vision_dpi);
@@ -342,6 +357,7 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         selected_model,
         selected_effort,
         selected_context_window,
+        max_tokens,
         ocr,
         vision_enabled,
         vision_dpi,
@@ -375,6 +391,7 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         selected_model: legacy.selected_model,
         selected_effort: legacy.selected_effort,
         selected_context_window: DEFAULT_CONTEXT_WINDOW.to_string(),
+        max_tokens: String::new(),
         ocr: OcrConfig::default(),
         vision_enabled: true,
         vision_dpi: DEFAULT_VISION_DPI,
@@ -627,6 +644,7 @@ mod tests {
         assert_eq!(defaults.selected_model, "");
         assert_eq!(defaults.selected_effort, "");
         assert_eq!(defaults.selected_context_window, "");
+        assert_eq!(defaults.max_tokens, "");
         assert_eq!(defaults.ocr, OcrConfig::default());
         assert_eq!(defaults.ocr.mode, "auto");
         assert_eq!(defaults.ocr.cloud_provider, "mineru");
@@ -661,6 +679,7 @@ mod tests {
             selected_model: "model-b".to_string(),
             selected_effort: "".to_string(),
             selected_context_window: "1M".to_string(),
+            max_tokens: "16000".to_string(),
             ocr: OcrConfig {
                 mode: "local".to_string(),
                 cloud_provider: "paddleocr".to_string(),
@@ -777,6 +796,7 @@ mod tests {
         assert_eq!(migrated.selected_model, "model-b");
         assert_eq!(migrated.selected_effort, "high");
         assert_eq!(migrated.selected_context_window, "400K");
+        assert_eq!(migrated.max_tokens, "");
         assert_eq!(migrated.ocr, OcrConfig::default());
         assert!(migrated.vision_enabled);
         assert_eq!(migrated.vision_dpi, 150);
@@ -834,6 +854,108 @@ mod tests {
         assert!(loaded.cache_dir_prompted);
         assert!(!loaded.export_enabled);
         assert_eq!(loaded.export_dir, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_old_settings_without_max_tokens_defaults_empty() {
+        let dir = temp_dir("old-no-max-tokens");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let old_json = r#"{
+            "base_url": "https://old.example/v1",
+            "api_key": "sk-test-old-secret",
+            "selected_model": "model-a"
+        }"#;
+        write_plain_settings(&path, old_json);
+
+        let loaded = load_settings_from(&path).expect("load old settings");
+        assert_eq!(loaded.max_tokens, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_max_tokens_accepts_blank_and_positive_integer() {
+        let blank = Settings {
+            max_tokens: "   ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(validate_and_normalize(blank).expect("blank").max_tokens, "");
+
+        let empty = Settings::default();
+        assert_eq!(validate_and_normalize(empty).expect("empty").max_tokens, "");
+
+        let positive = Settings {
+            max_tokens: " 16000 ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            validate_and_normalize(positive)
+                .expect("positive")
+                .max_tokens,
+            "16000"
+        );
+
+        let boundary = Settings {
+            max_tokens: "393216".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            validate_and_normalize(boundary)
+                .expect("boundary")
+                .max_tokens,
+            "393216"
+        );
+    }
+
+    #[test]
+    fn validate_max_tokens_rejects_non_positive_or_non_integer() {
+        for invalid in ["0", "-1", "abc", "1.5", "1 6000", "1e4", "+0"] {
+            let settings = Settings {
+                max_tokens: invalid.to_string(),
+                ..Settings::default()
+            };
+            let err = validate_and_normalize(settings)
+                .expect_err(&format!("max_tokens {invalid:?} must fail"));
+            assert_eq!(err, "max_tokens 必须为空或正整数");
+        }
+        let dir = temp_dir("max-tokens-invalid-save");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let settings = Settings {
+            max_tokens: "0".to_string(),
+            ..Settings::default()
+        };
+        assert!(save_settings_to(&path, &settings).is_err());
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_and_load_preserves_max_tokens() {
+        let dir = temp_dir("max-tokens-roundtrip");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let settings = Settings {
+            max_tokens: " 32000 ".to_string(),
+            ..Settings::default()
+        };
+        let saved = save_settings_to(&path, &settings).expect("save settings");
+        assert_eq!(saved.max_tokens, "32000");
+        let loaded = load_settings_from(&path).expect("load settings");
+        assert_eq!(loaded.max_tokens, "32000");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_certificate_keeps_max_tokens() {
+        let dir = temp_dir("cert-keep-max-tokens");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let existing = Settings {
+            max_tokens: "16000".to_string(),
+            ..Settings::default()
+        };
+        save_settings_to(&path, &existing).expect("seed settings");
+
+        let imported = import_certificate_at(&path, &fixture_cert_path()).expect("import");
+        assert_eq!(imported.max_tokens, "16000");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -12,6 +12,7 @@ pub const ENV_API_KEY: &str = "PAPER_REVIEW_LLM_API_KEY";
 pub const ENV_MODEL: &str = "PAPER_REVIEW_LLM_MODEL";
 pub const ENV_REASONING_EFFORT: &str = "PAPER_REVIEW_LLM_REASONING_EFFORT";
 pub const ENV_CONTEXT_WINDOW: &str = "PAPER_REVIEW_LLM_CONTEXT_WINDOW";
+pub const ENV_MAX_TOKENS: &str = "PAPER_REVIEW_LLM_MAX_TOKENS";
 pub const ENV_OCR_MODE: &str = "PAPER_REVIEW_OCR_MODE";
 pub const ENV_OCR_CLOUD_PROVIDER: &str = "PAPER_REVIEW_OCR_CLOUD_PROVIDER";
 pub const ENV_OCR_FALLBACK_PROVIDER: &str = "PAPER_REVIEW_OCR_FALLBACK_PROVIDER";
@@ -185,6 +186,7 @@ pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
     if let Some(tokens) = settings::context_window_tokens(&settings.selected_context_window) {
         vars.push((ENV_CONTEXT_WINDOW.to_string(), tokens.to_string()));
     }
+    push_non_empty(&mut vars, ENV_MAX_TOKENS, &settings.max_tokens);
     push_non_empty(&mut vars, ENV_OCR_MODE, &settings.ocr.mode);
     push_non_empty(
         &mut vars,
@@ -353,6 +355,7 @@ mod tests {
         assert!(!keys.contains(&ENV_REASONING_EFFORT));
         assert!(!keys.contains(&ENV_MODEL));
         assert!(!keys.contains(&ENV_CONTEXT_WINDOW));
+        assert!(!keys.contains(&ENV_MAX_TOKENS));
         assert!(keys.contains(&ENV_OCR_MODE));
         assert!(keys.contains(&ENV_OCR_CLOUD_PROVIDER));
         assert!(keys.contains(&ENV_OCR_FALLBACK_PROVIDER));
@@ -408,6 +411,38 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(get(&filled), Some(r"E:\paper-review-cache".to_string()));
+    }
+
+    #[test]
+    fn session_env_injects_max_tokens_only_when_non_empty() {
+        let get = |settings: &Settings| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == ENV_MAX_TOKENS)
+                .map(|(_, value)| value)
+        };
+
+        assert_eq!(ENV_MAX_TOKENS, "PAPER_REVIEW_LLM_MAX_TOKENS");
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/paper_ethical_reviewer/env_overrides.py"),
+        )
+        .expect("read env_overrides.py");
+        assert!(source.contains("ENV_LLM_MAX_TOKENS = \"PAPER_REVIEW_LLM_MAX_TOKENS\""));
+
+        assert_eq!(get(&Settings::default()), None);
+
+        let blank = Settings {
+            max_tokens: "   ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&blank), None);
+
+        let filled = Settings {
+            max_tokens: "16000".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&filled), Some("16000".to_string()));
     }
 
     #[test]

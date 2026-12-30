@@ -60,6 +60,7 @@ function certSettings(): Settings {
     selected_model: 'DeepSeek-V4.1-Flash-1214',
     selected_effort: '',
     selected_context_window: DEFAULT_CONTEXT_WINDOW,
+    max_tokens: '',
     ocr: {
       mode: 'auto',
       cloud_provider: 'mineru',
@@ -98,6 +99,7 @@ let settings: Settings = {
   selected_model: '',
   selected_effort: '',
   selected_context_window: '',
+  max_tokens: '',
   ocr: defaultOcr(),
   vision_enabled: true,
   vision_dpi: DEFAULT_VISION_DPI,
@@ -126,6 +128,7 @@ function cloneSettings(value: Settings): Settings {
     selected_model: value.selected_model,
     selected_effort: value.selected_effort,
     selected_context_window: value.selected_context_window,
+    max_tokens: value.max_tokens,
     ocr: {
       mode: value.ocr.mode,
       cloud_provider: value.ocr.cloud_provider,
@@ -221,6 +224,19 @@ function validateSettings(input: Settings): Settings {
     Boolean(input.cache_dir_prompted) || cacheDir.length > 0;
   const exportEnabled = Boolean(input.export_enabled);
   const exportDir = (input.export_dir ?? '').trim();
+  const rawMaxTokens = (input.max_tokens ?? '').trim();
+  if (
+    rawMaxTokens.length > 0 &&
+    !(
+      /^\d+$/.test(rawMaxTokens) &&
+      Number.isSafeInteger(Number(rawMaxTokens)) &&
+      Number(rawMaxTokens) > 0
+    )
+  ) {
+    throw new Error('max_tokens 必须为空或正整数');
+  }
+  const maxTokens =
+    rawMaxTokens.length === 0 ? '' : String(Number(rawMaxTokens));
   if (models.length === 0) {
     return {
       base_url: baseUrl,
@@ -229,6 +245,7 @@ function validateSettings(input: Settings): Settings {
       selected_model: '',
       selected_effort: '',
       selected_context_window: '',
+      max_tokens: maxTokens,
       ocr,
       vision_enabled: visionEnabled,
       vision_dpi: visionDpi,
@@ -265,6 +282,7 @@ function validateSettings(input: Settings): Settings {
     selected_model: model.name,
     selected_effort: selectedEffort,
     selected_context_window: selectedWindow,
+    max_tokens: maxTokens,
     ocr,
     vision_enabled: visionEnabled,
     vision_dpi: visionDpi,
@@ -929,6 +947,7 @@ export async function mockInvoke<T>(
         cache_dir_prompted: settings.cache_dir_prompted,
         export_enabled: settings.export_enabled,
         export_dir: settings.export_dir,
+        max_tokens: settings.max_tokens,
       });
       return cloneSettings(settings) as T;
     }

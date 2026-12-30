@@ -105,7 +105,7 @@
                 </button>
               </div>
               <p id="export-hint" class="hint">
-                仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。
+                仅导出审查报告到指定目录；report.json / llm_raw.txt 只留底不导出。
               </p>
             </div>
             <p class="hint input-note">
@@ -429,6 +429,8 @@
                     </button>
                   </div>
 
+                  <hr class="settings-divider" />
+
                   <section class="form-section" aria-labelledby="cache-section-label">
                     <div class="section-head">
                       <h3 id="cache-section-label" class="section-label">
@@ -463,6 +465,8 @@
                       </p>
                     </div>
                   </section>
+
+                  <hr class="settings-divider" />
 
                   <section class="form-section" aria-labelledby="retention-section-label">
                     <div class="section-head">
@@ -546,6 +550,64 @@
                     </div>
                   </section>
 
+                  <hr class="settings-divider" />
+
+                  <section
+                    class="form-section"
+                    aria-labelledby="max-tokens-section-label"
+                  >
+                    <div class="section-head">
+                      <h3 id="max-tokens-section-label" class="section-label">
+                        输出额度
+                      </h3>
+                      <span class="section-note">留空跟随服务端默认</span>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="max-tokens-input"
+                        >max_tokens（最大token输出量）</label
+                      >
+                      <input
+                        id="max-tokens-input"
+                        class="input"
+                        type="text"
+                        inputmode="numeric"
+                        placeholder="留空 = 不传，跟随服务端默认；如 16000"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-describedby="max-tokens-hint"
+                      />
+                      <p
+                        id="max-tokens-error"
+                        class="field-error"
+                        role="alert"
+                        hidden
+                      ></p>
+                      <div id="max-tokens-hint" class="max-tokens-hint">
+                        <p class="hint">
+                          留空 = 不传该参数，跟随服务端默认（本端点实测仅知默认输出额度下界
+                          ≥1735 tokens，精确默认值未测定）。
+                        </p>
+                        <p class="hint">
+                          经典值 4096–8192
+                          为经验参考（非本端点实测）；推理模型思考 token
+                          计入本额度，思考强度高时建议 ≥16000。
+                        </p>
+                        <p class="hint">
+                          最大值因模型而异：本端点 DeepSeek-V4.1-Flash-1214（Paratera）实测上限
+                          393216（= 384×1024）；超过后服务端返回 HTTP 200、响应体为
+                          null（无报错文本），客户端报「LLM 响应不是 JSON
+                          对象」。
+                        </p>
+                        <p class="hint">
+                          截断抢救（salvaged）实测主因是输出结构不符合严格
+                          schema，与 max_tokens 大小无必然关系。
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <hr class="settings-divider" />
+
                   <section class="form-section">
                     <div class="section-head">
                       <h3 class="section-label">已添加</h3>
@@ -598,6 +660,7 @@
                         自动：优先抽取本地文本层，不达标时再走云端 OCR；仅本地适用于扫描件较少或隐私优先场景。
                       </p>
                     </div>
+                    <hr class="settings-divider" />
                     <div class="field-grid">
                       <div class="field">
                         <label class="field-label" for="ocr-provider-select"
@@ -662,6 +725,7 @@
                         ></button>
                       </div>
                     </div>
+                    <hr class="settings-divider" />
                     <div class="advanced">
                       <button
                         id="ocr-advanced-toggle"
@@ -756,6 +820,8 @@
                       </p>
                     </div>
                   </section>
+
+                  <hr class="settings-divider" />
 
                   <section class="form-section" aria-labelledby="forensics-section-label">
                     <div class="section-head">
