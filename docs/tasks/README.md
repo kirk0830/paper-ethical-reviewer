@@ -85,4 +85,5 @@
 | [TASK-056](TASK-056-desktop-max-tokens-setting.md) | 桌面 max_tokens textbox 与经典值/最大值帮助信息、Rust 注入（ADR-0019） | TASK-052、055 | Accepted |
 | [TASK-057](TASK-057-single-nested-lift-salvage-cause.md) | single 嵌套上移与抢救原因标注区分（ADR-0020，与 056 并行） | TASK-055 | Accepted |
 | [TASK-058](TASK-058-boundary-contract-probe-unified-ingest.md) | 端点 json_schema 探针 + 摄入统一归一化→校验（ADR-0021，根因闭环） | TASK-057 | Accepted |
+| [TASK-059](TASK-059-rebuild-0.1.2-inplace-full.md) | 原地重建 0.1.2 全量改动并装机刷新+真实窗口验证（仅本地，发布稍后再定） | TASK-048~058 | Pending |
 
