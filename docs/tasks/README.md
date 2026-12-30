@@ -77,4 +77,5 @@
 | [TASK-049](TASK-049-desktop-export-retention-settings.md) | 桌面壳导出 UI 与模式联动、留底目录可见化、Rust 注入/open_folder（ADR-0017） | TASK-048 | Accepted |
 | [TASK-050](TASK-050-desktop-batch-table-progress.md) | 桌面壳批量汇总表四列与进度带单篇化、mockBatch 演示（ADR-0017） | TASK-048、049 | Accepted |
 | [TASK-050-fix](TASK-050-fix-batch-panel-fixed-height.md) | 批量表格与报告区各自固定高度独立滚动（用户补充裁定）+ 几何走查 + design 同步 | TASK-050 | Accepted |
+| [TASK-051](TASK-051-rebuild-0.1.2-local-refresh.md) | 重建 0.1.2 sidecar+NSIS、静默装机刷新、证书注入冒烟与真实窗口验证（仅本地，不发布） | TASK-048~050 | Pending |
 
