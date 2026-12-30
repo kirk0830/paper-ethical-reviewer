@@ -38,3 +38,4 @@ ADr 记录对架构、技术选型或对外行为有长期影响的决定。每�
 | [0017](0017-report-retention-export-batch-display.md) | 报告留底与导出、文件夹报错指引、批量汇总表与进度带单篇化 | Accepted | 2026-12-30 |
 | [0018](0018-settings-tabs-usage-guide-wording.md) | 设置页选项卡化、使用向导三模式图文教程、导出文案修正 | Accepted | 2026-12-30 |
 | [0019](0019-max-tokens-setting-help.md) | max_tokens 可配置化（CLI/env/设置 textbox）与经典值/最大值帮助信息 | Accepted | 2026-12-30 |
+| [0020](0020-single-nested-lift-salvage-cause.md) | single 模式嵌套上移与抢救原因标注区分（length/structure） | Accepted | 2026-12-30 |
