@@ -21,6 +21,7 @@ from paper_ethical_reviewer.llm.review import (
     ReviewEngine,
     ReviewMeta,
     ReviewParseError,
+    ingest_review_json,
     parse_review_json,
     salvage_review_json,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "ReviewResult",
     "Verdict",
     "build_messages",
+    "ingest_review_json",
     "load_prompt",
     "parse_review_json",
     "prompt_sha256",

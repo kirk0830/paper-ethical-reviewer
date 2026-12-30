@@ -26,6 +26,7 @@ from paper_ethical_reviewer.llm.review import (
     ReviewCancelled,
     ReviewEngine,
     _normalize_nested_batch_result,
+    ingest_review_json,
     salvage_review_json,
 )
 from paper_ethical_reviewer.llm.schema import ReviewResult, Verdict
@@ -697,7 +698,7 @@ def test_context_limit_error_splits_instead_of_vision_fallback() -> None:
     ]
     assert split_events
     chunk_calls = [body for body in bodies if not _is_merge(body)]
-    assert len(chunk_calls) == 5
+    assert len(chunk_calls) == 6
     assert any("PAGE-3" in _user_text(body) for body in chunk_calls)
 
 
@@ -1959,3 +1960,126 @@ def test_map_reduce_extra_key_batch_salvage_marks_structure_cause() -> None:
     assert "结构不符合约定 schema" in salvage_events[0]["detail"]
     assert merge_payloads
     assert "模型输出结构不符合约定 schema" in merge_payloads[0]
+
+
+def test_ingest_review_json_rejects_055_and_057_extra_keys() -> None:
+    """单一摄入函数：嵌套上移成功，额外键（*_note）仍拒绝。"""
+    nested = ingest_review_json(_nested_055_content())
+    assert nested is not None
+    assert [issue.title for issue in nested.issues] == ["嵌套问题"]
+    assert nested.limitations == ["嵌套局限"]
+    assert ingest_review_json(_extra_key_055_content()) is None
+    verdict_note = json.dumps(
+        {
+            "verdict": {
+                "risk_level": "low",
+                "summary": "总体结论",
+                "issues": [_issue("嵌套问题")],
+                "limitations": ["嵌套局限"],
+                "issues_note": "说明",
+            }
+        },
+        ensure_ascii=False,
+    )
+    assert ingest_review_json(verdict_note) is None
+    swapped_note = json.dumps(
+        {
+            "verdict": {
+                "risk_level": "low",
+                "summary": "总体结论",
+                "issues": [_issue("嵌套问题")],
+                "limitations": ["嵌套局限"],
+                "summary_note": "说明",
+            }
+        },
+        ensure_ascii=False,
+    )
+    assert ingest_review_json(swapped_note) is None
+
+
+def test_merge_nested_output_lifted_without_fallback() -> None:
+    """Merge 路径同样经统一摄入：嵌套输出上移成功且不触发兜底。"""
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            return _response(_nested_055_content())
+        if "第1页" in _user_text(body):
+            return _response(_result_json(summary="部分一"))
+        return _response(_result_json(summary="部分二"))
+
+    engine = ReviewEngine(
+        _client(handler),
+        max_images_per_request=1,
+        on_event=lambda name, fields: events.append((name, fields)),
+    )
+    result, meta = engine.review(_PROMPT, [_vision_doc(2)])
+    assert meta.warnings == ()
+    assert result.verdict.summary == "总体结论"
+    assert [issue.title for issue in result.issues] == ["嵌套问题"]
+    assert result.limitations == ["嵌套局限"]
+    merge_finished = [
+        fields for name, fields in events if name == "merge_finished"
+    ]
+    assert merge_finished[0]["fallback"] is False
+
+
+def test_merge_extra_key_output_falls_back_deterministic() -> None:
+    """Merge 输出残留额外键时统一摄入拒绝并走确定性兜底。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            return _response(_extra_key_055_content())
+        if "第1页" in _user_text(body):
+            return _response(
+                _result_json(summary="部分一", issues=[_issue("问题一")])
+            )
+        return _response(
+            _result_json(summary="部分二", issues=[_issue("问题二")])
+        )
+
+    engine = ReviewEngine(
+        _client(handler),
+        max_images_per_request=1,
+    )
+    result, meta = engine.review(_PROMPT, [_vision_doc(2)])
+    assert any("兜底" in warning for warning in meta.warnings)
+    assert result.verdict.summary == "部分一；部分二"
+    assert [issue.title for issue in result.issues] == ["问题一", "问题二"]
+    assert any("确定性兜底合并" in item for item in result.limitations)
+
+
+def test_unified_ingest_same_input_same_result_across_paths() -> None:
+    """同一嵌套输入在 single 与 map-reduce 各路径得到一致结果。"""
+    nested = _nested_055_content()
+
+    def single_handler(request: httpx.Request) -> httpx.Response:
+        return _response(nested)
+
+    single_result, single_meta = ReviewEngine(_client(single_handler)).review(
+        _PROMPT,
+        [_single_doc()],
+    )
+
+    def map_handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            return _response(nested)
+        return _response(nested)
+
+    map_result, map_meta = ReviewEngine(
+        _client(map_handler),
+        max_images_per_request=1,
+    ).review(_PROMPT, [_vision_doc(2)])
+    assert single_meta.mode == "single"
+    assert map_meta.mode == "map-reduce"
+    assert single_meta.salvaged_batches == 0
+    assert map_meta.salvaged_batches == 0
+    assert single_meta.repair_retries == 0
+    assert map_meta.repair_retries == 0
+    assert single_result.model_dump() == map_result.model_dump()
+    assert single_result.verdict.summary == "总体结论"
+    assert [issue.title for issue in single_result.issues] == ["嵌套问题"]
+    assert single_result.limitations == ["嵌套局限"]

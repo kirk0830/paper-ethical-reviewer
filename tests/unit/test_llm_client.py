@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from paper_ethical_reviewer.llm.client import LlmClient, LlmError
+from paper_ethical_reviewer.llm.schema import review_response_format
 
 _BASE_URL = "https://api.example.com/v1"
 _API_KEY = "sk-test-secret-key"
@@ -113,7 +114,16 @@ def test_success_parses_content_usage_model() -> None:
     payload = _json_body(request)
     assert payload["model"] == _MODEL
     assert payload["messages"] == _MESSAGES
-    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["response_format"] == review_response_format()
+    assert payload["response_format"]["type"] == "json_schema"
+    json_schema = payload["response_format"]["json_schema"]
+    assert json_schema["strict"] is True
+    assert json_schema["name"] == "paper_ethical_review_result"
+    assert json_schema["schema"]["required"] == [
+        "verdict",
+        "issues",
+        "limitations",
+    ]
     assert "temperature" not in payload
     assert "reasoning_effort" not in payload
 
@@ -144,8 +154,8 @@ def test_response_format_can_be_disabled() -> None:
     assert "response_format" not in _json_body(requests[0])
 
 
-def test_response_format_400_degrades_and_persists() -> None:
-    """带 response_format 收到 400 后立即重发并在后续调用保持降级。"""
+def test_response_format_400_degrades_steps_and_persists() -> None:
+    """response_format 被 400 拒绝时按 schema → object → 不传逐级降级并保持。"""
     bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -158,16 +168,75 @@ def test_response_format_400_degrades_and_persists() -> None:
     client, requests, sleeps = _make_client(handler)
     first = client.chat(_MESSAGES)
     assert first.content == '{"ok": 1}'
+    assert len(requests) == 3
+    assert bodies[0]["response_format"]["type"] == "json_schema"
+    assert bodies[1]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in bodies[2]
+    assert sleeps == []
+
+    second = client.chat(_MESSAGES)
+    assert second.content == '{"ok": 1}'
+    assert len(requests) == 4
+    assert "response_format" not in bodies[3]
+    assert sleeps == []
+
+
+def test_json_schema_400_falls_back_to_json_object_only() -> None:
+    """仅 json_schema 被拒时回退 json_object，后续调用保持 json_object。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _json_body(request)
+        bodies.append(payload)
+        response_format = payload.get("response_format")
+        if (
+            isinstance(response_format, dict)
+            and response_format.get("type") == "json_schema"
+        ):
+            return httpx.Response(
+                400,
+                json={"error": "json_schema not supported"},
+            )
+        return httpx.Response(200, json=_ok_body('{"ok": 1}'))
+
+    client, requests, sleeps = _make_client(handler)
+    first = client.chat(_MESSAGES)
+    assert first.content == '{"ok": 1}'
     assert len(requests) == 2
-    assert "response_format" in bodies[0]
-    assert "response_format" not in bodies[1]
+    assert bodies[0]["response_format"]["type"] == "json_schema"
+    assert bodies[1]["response_format"] == {"type": "json_object"}
     assert sleeps == []
 
     second = client.chat(_MESSAGES)
     assert second.content == '{"ok": 1}'
     assert len(requests) == 3
+    assert bodies[2]["response_format"] == {"type": "json_object"}
+    assert sleeps == []
+
+
+def test_json_schema_422_and_json_object_422_fall_back_to_none() -> None:
+    """422 同样逐级降级：json_schema → json_object → 不传。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _json_body(request)
+        bodies.append(payload)
+        if "response_format" in payload:
+            return httpx.Response(422, json={"error": "invalid"})
+        return httpx.Response(200, json=_ok_body('{"ok": 1}'))
+
+    client, requests, sleeps = _make_client(handler)
+    first = client.chat(_MESSAGES)
+    assert first.content == '{"ok": 1}'
+    assert len(requests) == 3
+    assert bodies[0]["response_format"]["type"] == "json_schema"
+    assert bodies[1]["response_format"] == {"type": "json_object"}
     assert "response_format" not in bodies[2]
     assert sleeps == []
+
+    client.chat(_MESSAGES)
+    assert len(requests) == 4
+    assert "response_format" not in bodies[3]
 
 
 def test_image_rejection_400_does_not_degrade_json_mode() -> None:
@@ -214,21 +283,27 @@ def test_image_rejection_400_does_not_degrade_json_mode() -> None:
     response = client.chat(_MESSAGES)
     assert response.content == '{"ok": 1}'
     assert len(requests) == 2
-    assert "response_format" in bodies[1]
+    assert bodies[1]["response_format"]["type"] == "json_schema"
 
 
 def test_422_also_degrades() -> None:
-    """带 response_format 收到 422 同样触发降级。"""
+    """带 response_format 收到 422 同样触发逐级降级。"""
+    bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "response_format" in _json_body(request):
+        payload = _json_body(request)
+        bodies.append(payload)
+        if "response_format" in payload:
             return httpx.Response(422, json={"error": "invalid"})
         return httpx.Response(200, json=_ok_body())
 
     client, requests, _ = _make_client(handler)
     response = client.chat(_MESSAGES)
     assert response.content == '{"verdict": {}}'
-    assert len(requests) == 2
+    assert len(requests) == 3
+    assert bodies[0]["response_format"]["type"] == "json_schema"
+    assert bodies[1]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in bodies[2]
 
 
 def test_429_retries_then_succeeds() -> None:

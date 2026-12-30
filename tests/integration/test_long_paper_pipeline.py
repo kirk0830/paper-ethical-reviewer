@@ -573,7 +573,9 @@ def test_context_limit_error_400_keeps_vision_and_splits(
     assert data["run"]["vision"]["batches"]
     assert "fallback" not in data["run"]["vision"]
     chunk_bodies = [body for body in bodies if not _is_merge(body)]
-    assert len(chunk_bodies) == 5
+    # 400 触发 response_format 逐级降级（json_schema → json_object →
+    # 不传），失败批多一次降级重发。
+    assert len(chunk_bodies) == 6
 
 
 def test_cli_partial_outcome_exit_1_and_message(

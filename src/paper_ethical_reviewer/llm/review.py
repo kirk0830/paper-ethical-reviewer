@@ -386,26 +386,23 @@ def parse_review_json(content: str) -> ReviewResult:
         raise ReviewParseError(f"schema 校验失败：{exc}") from exc
 
 
-def _try_clean_parse(
-    content: str,
-    *,
-    allow_nested: bool = False,
-) -> ReviewResult | None:
-    """尝试严格解析，可选地对批次嵌套结构做无损上移后再解析。
+def ingest_review_json(content: str) -> ReviewResult | None:
+    """单一摄入入口：canonicalize（嵌套无损上移）→ validate（schema 1.1）。
+
+    single / map-reduce / merge / repair 全部复用此函数：先按原始输出严格
+    校验，失败时尝试把嵌套在 verdict 内的 issues/limitations 无损上移后
+    再校验；``extra=forbid`` 不变（顶层或 verdict 内残留额外键仍判失败）。
 
     Args:
         content: 模型返回的原始 content。
-        allow_nested: 是否允许嵌套上移规范化。
 
     Returns:
-        解析成功的 ReviewResult；失败时为 None。
+        校验通过的 ReviewResult；无法通过时为 None。
     """
     try:
         return parse_review_json(content)
     except ReviewParseError:
         pass
-    if not allow_nested:
-        return None
     normalized = _normalize_nested_batch_result(content)
     if normalized is None:
         return None
@@ -1709,7 +1706,7 @@ class ReviewEngine:
         first_content = ""
         if response is not None:
             state.record(response)
-            parsed = _try_clean_parse(response.content, allow_nested=True)
+            parsed = ingest_review_json(response.content)
             if parsed is not None and response.finish_reason != "length":
                 return parsed
             truncated = response.finish_reason == "length"
@@ -1752,7 +1749,7 @@ class ReviewEngine:
                 state,
             )
         state.record(second)
-        second_parsed = _try_clean_parse(second.content, allow_nested=True)
+        second_parsed = ingest_review_json(second.content)
         if second_parsed is not None:
             if second.finish_reason == "length":
                 second_parsed.limitations.append(_TRUNCATED_LIMITATION)
@@ -1806,10 +1803,7 @@ class ReviewEngine:
         ]
         repair_response = self.client.chat(repair_messages)
         state.record(repair_response)
-        repair_parsed = _try_clean_parse(
-            repair_response.content,
-            allow_nested=True,
-        )
+        repair_parsed = ingest_review_json(repair_response.content)
         if repair_parsed is not None:
             return repair_parsed
         raise ReviewParseError("修复重试后输出仍无法解析")
@@ -2289,7 +2283,7 @@ class ReviewEngine:
         last_cause: str | None = None
         if response is not None:
             state.record(response)
-            parsed = _try_clean_parse(response.content, allow_nested=True)
+            parsed = ingest_review_json(response.content)
             if parsed is not None and response.finish_reason != "length":
                 return _UnitOutcome(result=parsed, clean=True)
             truncated = response.finish_reason == "length"
@@ -2350,10 +2344,7 @@ class ReviewEngine:
             if retry_response.finish_reason == "length"
             else "structure"
         )
-        retry_parsed = _try_clean_parse(
-            retry_response.content,
-            allow_nested=True,
-        )
+        retry_parsed = ingest_review_json(retry_response.content)
         if retry_parsed is not None:
             if retry_response.finish_reason == "length":
                 retry_parsed.limitations.append(_TRUNCATED_LIMITATION)
@@ -2427,29 +2418,27 @@ class ReviewEngine:
             )
             return merged
         state.record(response)
-        try:
-            return parse_review_json(response.content)
-        except ReviewParseError as exc:
-            deterministic = deterministic_merge(partials)
-            merge_cause: SalvageCause = (
-                "length" if response.finish_reason == "length" else "structure"
-            )
-            salvaged = salvage_review_json(
-                response.content,
-                cause=merge_cause,
-            )
-            if salvaged is not None and len(salvaged[0].issues) >= len(
-                deterministic.issues
-            ):
-                return salvaged[0]
-            state.merge_fallback = True
-            state.warnings.append(
-                f"合并结果解析失败，已使用确定性兜底合并：{exc}"
-            )
-            deterministic.limitations.append(
-                "合并结果解析失败，已使用确定性兜底合并（未做 LLM 语义去重）"
-            )
-            return deterministic
+        merged_result = ingest_review_json(response.content)
+        if merged_result is not None:
+            return merged_result
+        deterministic = deterministic_merge(partials)
+        merge_cause: SalvageCause = (
+            "length" if response.finish_reason == "length" else "structure"
+        )
+        salvaged = salvage_review_json(
+            response.content,
+            cause=merge_cause,
+        )
+        if salvaged is not None and len(salvaged[0].issues) >= len(
+            deterministic.issues
+        ):
+            return salvaged[0]
+        state.merge_fallback = True
+        state.warnings.append("合并结果解析失败，已使用确定性兜底合并")
+        deterministic.limitations.append(
+            "合并结果解析失败，已使用确定性兜底合并（未做 LLM 语义去重）"
+        )
+        return deterministic
 
     def review(
         self,

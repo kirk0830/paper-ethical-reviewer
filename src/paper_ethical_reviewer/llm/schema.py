@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -80,3 +80,99 @@ class ReviewResult(BaseModel):
     verdict: Verdict
     issues: list[Issue]
     limitations: list[str]
+
+
+def review_result_json_schema() -> dict[str, Any]:
+    """返回 schema 1.1 的 JSON Schema 表达（与 pydantic 模型等价）。
+
+    所有对象均声明 ``additionalProperties: false`` 且列出全部必需字段
+    （含带默认值的字段），以兼容 structured outputs 的严格模式。
+
+    Returns:
+        可直接用于 ``response_format.type=json_schema`` 的 schema 字典。
+    """
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["verdict", "issues", "limitations"],
+        "properties": {
+            "verdict": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["risk_level", "summary"],
+                "properties": {
+                    "risk_level": {
+                        "type": "string",
+                        "enum": ["high", "medium", "low", "none"],
+                    },
+                    "summary": {"type": "string"},
+                },
+            },
+            "issues": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": [
+                        "category",
+                        "severity",
+                        "evidence_grade",
+                        "title",
+                        "description",
+                        "evidence",
+                        "rationale",
+                        "suggestion",
+                    ],
+                    "properties": {
+                        "category": {"type": "string"},
+                        "severity": {
+                            "type": "string",
+                            "enum": ["critical", "major", "minor"],
+                        },
+                        "evidence_grade": {
+                            "type": "string",
+                            "enum": ["A", "B", "C", "D"],
+                        },
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "evidence": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": [
+                                    "document",
+                                    "location",
+                                    "quote",
+                                ],
+                                "properties": {
+                                    "document": {"type": "string"},
+                                    "location": {"type": "string"},
+                                    "quote": {"type": "string"},
+                                },
+                            },
+                        },
+                        "rationale": {"type": "string"},
+                        "suggestion": {"type": "string"},
+                    },
+                },
+            },
+            "limitations": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+
+
+def review_response_format() -> dict[str, Any]:
+    """返回首选 ``response_format``（json_schema 严格模式）。
+
+    Returns:
+        OpenAI 兼容 ``response_format`` 字典。
+    """
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "paper_ethical_review_result",
+            "strict": True,
+            "schema": review_result_json_schema(),
+        },
+    }

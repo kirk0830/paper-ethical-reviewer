@@ -1,7 +1,8 @@
 """OpenAI 兼容 ``/chat/completions`` 客户端。
 
-支持 ``response_format={"type": "json_object"}`` 的自动降级、网络/429/5xx
-指数退避重试，以及可注入的 ``httpx`` transport 与 ``sleep`` 以便离线测试。
+支持 ``response_format`` 自动降级（json_schema → json_object → 不传）、
+网络/429/5xx 指数退避重试，以及可注入的 ``httpx`` transport 与 ``sleep``
+以便离线测试。
 """
 
 from __future__ import annotations
@@ -9,9 +10,11 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
+
+from paper_ethical_reviewer.llm.schema import review_response_format
 
 _ERROR_BODY_LIMIT = 300
 _BACKOFF_CAP_S = 30
@@ -43,6 +46,7 @@ def _is_image_rejection_response(response: httpx.Response) -> bool:
 
 Message = Mapping[str, Any]
 ContentPart = Mapping[str, Any]
+ResponseFormatMode = Literal["json_schema", "json_object", "none"]
 
 
 class LlmError(RuntimeError):
@@ -151,7 +155,7 @@ class LlmClient:
         self._max_retries = max_retries
         self._transport = transport
         self._sleep = sleep
-        self._json_mode_supported = True
+        self._response_format_mode: ResponseFormatMode = "json_schema"
 
     @property
     def model(self) -> str:
@@ -221,8 +225,11 @@ class LlmClient:
             payload["reasoning_effort"] = self._reasoning_effort
         if max_tokens is not None and max_tokens > 0:
             payload["max_tokens"] = max_tokens
-        if response_format_json and self._json_mode_supported:
-            payload["response_format"] = {"type": "json_object"}
+        if response_format_json:
+            if self._response_format_mode == "json_schema":
+                payload["response_format"] = review_response_format()
+            elif self._response_format_mode == "json_object":
+                payload["response_format"] = {"type": "json_object"}
         return payload
 
     def _parse_response(self, response: httpx.Response) -> LlmResponse:
@@ -298,8 +305,9 @@ class LlmClient:
         Args:
             messages: OpenAI 格式消息序列；content 可为字符串或多模态
                 parts 数组（``text`` 与 ``image_url``）。
-            response_format_json: 是否先尝试 ``{"type": "json_object"}``；
-                若服务端以 400/422 拒绝，则本客户端后续调用不再传该字段。
+            response_format_json: 是否启用结构化输出；按 json_schema →
+                json_object → 不传 的顺序降级，400/422 拒绝时本客户端后续
+                调用维持降级后的模式。
             max_tokens: 可选生成长度上限；默认 None 不传（服务端默认），
                 不得设置过小上限（推理 token 计入 completion）。
 
@@ -347,7 +355,10 @@ class LlmClient:
                     and "response_format" in payload
                     and not _is_image_rejection_response(response)
                 ):
-                    self._json_mode_supported = False
+                    if self._response_format_mode == "json_schema":
+                        self._response_format_mode = "json_object"
+                    else:
+                        self._response_format_mode = "none"
                     continue
                 if status == 429 or status >= 500:
                     if attempt < self._max_retries:

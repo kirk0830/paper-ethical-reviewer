@@ -12,6 +12,8 @@ from paper_ethical_reviewer.llm.schema import (
     Issue,
     ReviewResult,
     Verdict,
+    review_response_format,
+    review_result_json_schema,
 )
 
 
@@ -246,3 +248,59 @@ def test_evidence_direct_validation() -> None:
     """Evidence 独立校验拒绝空白 quote。"""
     with pytest.raises(ValidationError):
         Evidence(document="main.pdf", location="p.1", quote="  ")
+
+
+def _assert_strict_objects(schema: dict[str, Any]) -> None:
+    """递归断言所有 object schema 为严格模式且 required 覆盖全部字段。
+
+    Args:
+        schema: JSON Schema 节点。
+    """
+    if schema.get("type") == "object":
+        assert schema.get("additionalProperties") is False
+        assert set(schema.get("required", [])) == set(schema["properties"])
+        for child in schema["properties"].values():
+            _assert_strict_objects(child)
+    elif schema.get("type") == "array":
+        _assert_strict_objects(schema["items"])
+
+
+def test_review_result_json_schema_matches_model_fields() -> None:
+    """JSON Schema 顶层与嵌套字段与 pydantic 模型一致且全部严格。"""
+    schema = review_result_json_schema()
+    assert schema["required"] == ["verdict", "issues", "limitations"]
+    assert set(schema["properties"]) == set(ReviewResult.model_fields)
+    verdict_schema = schema["properties"]["verdict"]
+    assert set(verdict_schema["properties"]) == set(Verdict.model_fields)
+    issue_schema = schema["properties"]["issues"]["items"]
+    assert set(issue_schema["properties"]) == set(Issue.model_fields)
+    evidence_schema = issue_schema["properties"]["evidence"]["items"]
+    assert set(evidence_schema["properties"]) == set(Evidence.model_fields)
+    assert verdict_schema["properties"]["risk_level"]["enum"] == [
+        "high",
+        "medium",
+        "low",
+        "none",
+    ]
+    assert issue_schema["properties"]["severity"]["enum"] == [
+        "critical",
+        "major",
+        "minor",
+    ]
+    assert issue_schema["properties"]["evidence_grade"]["enum"] == [
+        "A",
+        "B",
+        "C",
+        "D",
+    ]
+    _assert_strict_objects(schema)
+
+
+def test_review_response_format_is_strict_json_schema() -> None:
+    """首选 response_format 为携带严格 schema 的 json_schema。"""
+    response_format = review_response_format()
+    assert response_format["type"] == "json_schema"
+    json_schema = response_format["json_schema"]
+    assert json_schema["name"] == "paper_ethical_review_result"
+    assert json_schema["strict"] is True
+    assert json_schema["schema"] == review_result_json_schema()
