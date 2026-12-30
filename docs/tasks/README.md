@@ -72,5 +72,5 @@
 | [TASK-042](TASK-042-rebuild-reinstall-verify.md) | 重建安装包并重装验证（带 037/040/fix/041 全部修复，解用户安装版滞后） | TASK-041 | Accepted |
 | [TASK-045](TASK-045-long-paper-backend-stability.md) | 长论文后端稳定性：批次容错/恢复链/partialjson 抢救/批次检查点/缓存目录 env 与 `--cache-dir`/`--cert`（ADR-0016） | TASK-043、044 | Accepted |
 | [TASK-046](TASK-046-desktop-batch-progress-cache-settings.md) | 桌面批次进度带动态节点与 partial 展示、Rust `cache_dir` 设置/首次弹窗/环境注入（ADR-0016） | TASK-045 | Accepted |
-| [TASK-047](TASK-047-release-0.1.1-nsis-zh-e2e-cert.md) | 版本 0.1.1、NSIS 简体中文、全量打包安装验收与证书注入真实冒烟（ADR-0016） | TASK-045、046 | In Progress |
+| [TASK-047](TASK-047-release-0.1.1-nsis-zh-e2e-cert.md) | 版本 0.1.1、NSIS 简体中文、全量打包安装验收与证书注入真实冒烟（ADR-0016） | TASK-045、046 | Accepted |
 

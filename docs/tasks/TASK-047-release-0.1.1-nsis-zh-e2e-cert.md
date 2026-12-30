@@ -1,6 +1,6 @@
 # TASK-047: v0.1.1 打包发布准备、NSIS 简体中文、实机安装与证书注入真实冒烟（ADR-0016）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-045、TASK-046（均已验收通过并由组长提交）
 - 设计依据：**`docs/adr/0016-long-paper-stability-partial-json-progress-cache.md` §8–§10（必读）**，ADR-0014（构建与发布纪律）
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -96,3 +96,18 @@
 ## 交付报告（≤800 字）
 
 改动文件与版本号核对、测试门禁真实数字、NSIS 包路径与大小、中文安装向导验证证据、实机安装路径与 sidecar 验证、首次启动弹窗与缓存目录实证、4（或实际 3–5）次真实运行的逐次明细表（凭据方式/注入条件/退出码/批次完成与缓存情况/verdict/issues/token/耗时）、密钥扫描结果与用户 settings.dat 恢复确认、桌面截图绝对路径、假设与待决、未做项。
+
+## 验收记录
+
+- [2026-12-30] 验收：**通过（Accepted）**。组长独立复核（非仅采信自述）：
+  - **门禁**（组长在修正 index.html 版本号后重跑）：ruff check ✓、format ✓（85 files）、pytest **810 passed** ✓、npm run build ✓（17 modules）、cargo test --lib **56 passed** ✓。
+  - **版本一致性**：pyproject/Cargo.toml/tauri.conf/package.json/__init__.py 均 0.1.1；__init__.py 与 test_cli_config.py 改动经 diff 核验仅版本号字符串（非业务逻辑）✓。**组长修正**子代理标记越界遗留的 desktop/index.html 两处硬编码 v0.1.0（第 76 行输入提示、第 1048 行关于页 about-version）→ v0.1.1，复查 desktop/src 与 src 无 0.1.0 残留 ✓。
+  - **NSIS 中文**：tauri.conf.json `bundle.windows.nsis={languages:["SimpChinese"],displayLanguageSelector:false}` ✓；installer.nsi 含 MUI_LANGUAGE "SimpChinese"；中文欢迎页截图 installer-zh.png ✓。
+  - **安装包与 sidecar**：paper-ethical-reviewer_0.1.1_x64-setup.exe（40,978,279 B）；/S 静默安装退出码 0 至 E:\Program Files\paper-ethical-reviewer；同目录 paper-review.exe --version=0.1.1、review --help 含 --cert/--cache-dir ✓。
+  - **首次弹窗与缓存**：移走原 settings.dat 后 GUI 弹中文「选择缓存目录」（desktop-first-prompt.png），选非 C 盘目录后新 settings.dat 生成、设置页回显；桌面用独立 cache-desktop 实跑生成 extract/render/review_batches 检查点 ✓。
+  - **真实冒烟 4 次（预算 3–5 内，每次剔除 6 个 PARATERA_* 变量，纯证书注入）**：run1 CLI --cert 正常 3/3 ok、low/9、partial=False、56207/97068 token、1136s；run2a 代理第 2 批 4×HTTP500 → 事件流确证 batch2 failed → batch3（含 retry/split 恢复）ok → merge → report_written → **paper_failed partial=True** → run_finished（部分报告 json 被同 paper-id 的 run2b 覆盖，部分交付以 events-run2a.ndjson 为证）；run2b 同缓存续跑 **b1/b3 cached、b2 ok、cache_hits=2、cached_tokens=141512**、退出码 0、273s（断点续跑实证）；run4 桌面导入证书全新缓存 3/3 ok、low/11、进度带 6 节点全点亮、1208s。样本公开 arXiv hep-ph/0111138（18 页，旧 v1 链接 404 改用现版）。桌面报告无「未提供全文/仅部分页面」伪影 ✓。
+  - **密钥安全**：组长独立解密 .cert 取 3 类密钥（llm.api_key/mineru.token/paddleocr.api_key，长度≥8）扫描 scratch/task047+reports 共 **128 文件 0 命中**（SECRET_SCAN_PASS=True，仅输出计数不打印密钥）✓。
+  - **用户数据保护**：settings.dat 字节级恢复 998 B、sha256 6fa3542e30e9372946354bdfdefdab4b4e5e30a77edd750ac5070fedec0425fc 与备份一致 ✓；GUI/CLI/proxy 残留进程 0 ✓。
+  - **文档**：README/guide/usage/build 的 --cert/--cache-dir/优先级链/缓存检查点/首次弹窗/中文 NSIS 说明经 diff 审阅准确、无密钥 ✓。
+  - ** minor 未做项（不阻断发布）**：卸载向导未实机实测（NSIS languages 配置对安装/卸载对称生效）；本地 NSIS 包构建于 index.html 修正前（关于页 v0.1.0），**实际分发包由 CI 从修正后源码构建将为 v0.1.1**，组长将于 Release 出包后下载核验版本。
+  - 假设采信：run2a 第 3 批因代理上游偶发 502 触发 retry/split 后成功、run1 第 2 批首次 600s 超时客户端自动重试成功，均属恢复链正常行为非新增审阅运行。提交：见本卡提交哈希。

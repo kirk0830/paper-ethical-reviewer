@@ -130,5 +130,6 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 ## 6. 安装位置与卸载行为（TASK-035 实测，用户裁定）
 
 - **交互安装器带目录选择页**（NSIS `MUI_PAGE_DIRECTORY`），可浏览选择任意盘符/目录（如 `D:\paper-ethical-reviewer`），缓解 C 盘空间压力；静默安装用 `/S /D=<目录>` 指定。
+- **安装向导语言**（v0.1.1 起）：`tauri.conf.json` 配置 `bundle.windows.nsis.languages = ["SimpChinese"]`、`displayLanguageSelector = false`，安装/卸载向导固定简体中文且不弹语言选择框。首次启动桌面端会弹「选择缓存目录」窗口（默认建议非系统盘），缓存目录可在设置页修改。
 - 默认安装目录 `%LOCALAPPDATA%\paper-ethical-reviewer`，CLI 配置/缓存位于其子目录 `paper-ethical-reviewer\`（platformdirs 路径）。**默认安装下卸载会连带清除 CLI 配置与缓存**——用户裁定此为期望的「卸载干净」行为，保留不改。
 - 审查报告位于 `%APPDATA%\paper-ethical-reviewer\reports\`（Roaming），**不随卸载删除**；安装到其他盘符时 CLI 配置/缓存仍在 C 盘原路径，卸载只清安装目录。

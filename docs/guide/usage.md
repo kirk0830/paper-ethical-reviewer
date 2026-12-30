@@ -166,6 +166,7 @@ pixi run paper-review cert inspect --file my-config.cert
 ```text
 paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
                     [--ocr auto|always|local] [--no-cache] [--batch]
+                    [--cache-dir DIR] [--cert F]
                     [--config F] [--events -|FILE]
                     [--base-url URL] [--api-key KEY] [--model M]
                     [--reasoning-effort E]
@@ -199,8 +200,10 @@ paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
   - `auto`：优先本地 pypdfium2 直提文本层；质量不达标或失败时转云端 OCR 主备链；
   - `always`：直接走云端 OCR（MinerU 主 / PaddleOCR 备）；
   - `local`：只用本地文本层，不走云端。
-- `--no-cache`：忽略抽取缓存强制重抽（重抽结果仍写回缓存）。
-- `--base-url` / `--model` / `--reasoning-effort` / `--api-key`：仅覆盖本次运行的内存配置，不落盘；`--api-key` 不会写入任何文件或日志。优先级：命令行参数 > `PAPER_REVIEW_LLM_*` 会话环境变量（见 2.3）> config.toml / 凭据管理器 / 服务商环境变量。
+- `--no-cache`：忽略抽取缓存与批次检查点（不读也不写）强制重抽/重审。
+- `--cache-dir DIR`：覆盖缓存根目录（OCR 文本、页面渲染图像、批次检查点均落在此根目录下），优先级高于 `PAPER_REVIEW_CACHE` 与 `config.toml` 的 `paths.cache_dir`。
+- `--cert F`：从便携 `.cert` 文件读取并解密 LLM/OCR 配置与凭据，仅用于本次运行，不落盘、不打印；`--base-url` 等显式参数可再覆盖证书值。无需在系统环境变量中配置密钥。
+- `--base-url` / `--model` / `--reasoning-effort` / `--api-key`：仅覆盖本次运行的内存配置，不落盘；`--api-key` 不会写入任何文件或日志。优先级：命令行参数 > 证书（`--cert`）> `PAPER_REVIEW_LLM_*` 会话环境变量（见 2.3）> config.toml / 凭据管理器 / 服务商环境变量。
 - `--config F`：使用指定配置文件。
 - `--events -|FILE`：事件流输出方式，见第 5 节。
 
@@ -280,13 +283,16 @@ pixi run paper-review extract paper.pdf --ocr local
 
 ## 6. 缓存位置与 `--no-cache`
 
-PDF 抽取结果按 `(pdf sha256, 后端名, 后端版本)` 缓存，位于缓存根目录下的 `extract/<sha256>/<backend>-<version>/`。缓存根目录取 `paths.cache_dir`；为空时使用 `platformdirs` 计算的平台用户缓存目录（Windows 上位于 `%LOCALAPPDATA%\paper-ethical-reviewer\` 下）。
+缓存根目录（OCR 文本缓存 `extract/`、页面渲染图像 `render/`、批次断点检查点 `review_batches/`）优先级：命令行 `--cache-dir` > 环境变量 `PAPER_REVIEW_CACHE` > `config.toml` 的 `paths.cache_dir` > 平台默认缓存目录（Windows 上位于 `%LOCALAPPDATA%\paper-ethical-reviewer\` 下）。
 
 ```bash
 pixi run paper-review config set paths.cache_dir D:/paper-review-cache
+pixi run paper-review review paper.pdf --cache-dir E:/paper-cache --cert my-config.cert
 ```
 
-命中缓存时不会重复调用本地或云端抽取器，事件与 `report.json` 中 `cache_hit` 为 `true`。使用 `--no-cache` 可跳过缓存读取强制重抽，重抽结果仍会写回缓存。缓存可随时手动删除，不影响正确性。
+PDF 抽取结果按 `(pdf sha256, 后端名, 后端版本)` 缓存于 `extract/<sha256>/<backend>-<version>/`。命中缓存时不会重复调用本地或云端抽取器，事件与 `report.json` 中 `cache_hit` 为 `true`。使用 `--no-cache` 可跳过缓存读取强制重抽（批次检查点也不读不写），重抽结果仍会写回缓存；缓存可随时手动删除，不影响正确性。
+
+长论文（与页图数/文本长度相关，超过单次预算自动走 map-reduce 分批）在每批成功后把批次结果写入 `review_batches/` 检查点：若某批因网络错误或截断彻底失败，仍会输出标注未覆盖页的部分报告（退出码 1）；随后用同一缓存目录重跑同一篇论文时，已完成批次命中检查点（事件 `batch_finished` 的 `status="cached"`，`report.json` 的 `run.map_reduce.cache_hits` 计入命中数），只需补跑失败批与合并。检查点目录默认上限 200 MB，按最久未使用清理。
 
 ## 7. 桌面壳（Tauri 2，开发模式）
 
@@ -301,7 +307,10 @@ export PATH="/e/paper-ethical-reviewer/.toolchains/node/node-v22.24.0-win-x64:/e
 cd desktop && npm install && npm run tauri dev
 ```
 
-- 设置文件：`%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI 加密，首次启动自动创建默认文件），保存 Base URL、API Key、支持模型列表、当前模型、reasoning effort 支持档位（low/medium/high/xhigh/max 多选）与本次档位。
-- 点击「解析」/「审查」时，桌面壳以当前设置作为环境变量 `PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT`（仅非空值）注入 CLI 子进程；CLI 定位顺序：`PAPER_REVIEW_CLI` → 应用同目录 `paper-review.exe` → `.pixi/envs/default/Scripts/paper-review.exe`。
+- 设置文件：`%APPDATA%\paper-ethical-reviewer\settings.dat`（Windows DPAPI 加密，首次启动自动创建默认文件），保存 Base URL、API Key、支持模型列表、当前模型、reasoning effort 支持档位（low/medium/high/xhigh/max 多选）与本次档位、缓存目录（`cache_dir`）等。
+- **首次启动选缓存目录**：新用户首次启动（`cache_dir_prompted=false`）自动弹出中文「选择缓存目录」弹窗，说明缓存用于 OCR 文本、页面渲染图像与分批断点续跑中间文件，建议放到 D/E 等非系统盘；可输入或「浏览…」选择目录、点「确认所选目录」，或点「使用默认缓存目录」。选择后写入设置且以后不再弹；之后可在「设置 → 缓存与存储」修改或清空恢复默认。
+- **导入证书**：设置页「导入证书」选择分发的 `.cert` 文件后自动填充并锁定 LLM/OCR 配置（显示「已通过证书进行配置」），不改动已配置的缓存目录。
+- 点击「解析」/「审查」时，桌面壳以当前设置作为环境变量 `PAPER_REVIEW_LLM_*`、`PAPER_REVIEW_CACHE`（仅非空值）等注入 CLI 子进程；CLI 定位顺序：`PAPER_REVIEW_CLI` → 应用同目录 `paper-review.exe` → `.pixi/envs/default/Scripts/paper-review.exe`。
+- 安装包（v0.1.1 起）的 NSIS 安装/卸载向导固定为简体中文（`SimpChinese`，不弹语言选择框），安装目录可在交互向导中自选；静默安装用 `/S`（可选 `/D=<目录>`）。
 - 桌面端报告输出目录：`%APPDATA%\paper-ethical-reviewer\reports\`（解析结果写到其 `extract\<stem>.md`；审查报告为 `<paper-id>/report.md` 并在界面预览）。
 - 测试：`cd desktop && npm run build`；`cd desktop/src-tauri && cargo test`。

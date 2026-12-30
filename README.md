@@ -4,7 +4,7 @@
 
 - 仓库：<https://github.com/kirk0830/paper-ethical-reviewer>
 - 形态：Python CLI（`paper-review`，唯一业务核心）+ Tauri 2 桌面壳（Windows 安装包内附 CLI sidecar）。
-- 当前版本：v0.1.0。**主审查流程仅支持 PDF 输入**，其它格式暂不支持。
+- 当前版本：v0.1.1。**主审查流程仅支持 PDF 输入**，其它格式暂不支持。
 
 ## 功能特性
 
@@ -40,6 +40,15 @@ pixi run paper-review review path/to/paper.pdf
 ```
 
 报告默认输出到 `reports/<paper-id>/`。
+
+如已拿到分发的便携证书 `.cert`，可直接通过 `--cert` 注入 LLM/OCR 配置（无需写环境变量或凭据管理器），并用 `--cache-dir` 指定非 C 盘缓存目录（存放 OCR 文本、页面渲染图像与长论文分批断点检查点，支持失败后重跑复用已完成批次）：
+
+```bash
+pixi run paper-review review path/to/paper.pdf \
+    --cert my-config.cert --cache-dir E:/paper-review-cache
+```
+
+桌面端首次启动会弹出中文「选择缓存目录」窗口，并可在设置页「导入证书」。
 
 桌面壳开发运行（需先按构建指南配好 Node/Rust 工具链）：
 
