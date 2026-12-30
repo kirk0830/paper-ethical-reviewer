@@ -43,4 +43,4 @@ ADR-0017 §7 已裁定批量展示方案：右列上方四列汇总表；「显�
 ## 验收记录
 
 - [2026-12-30] 首轮验收：不通过。命令结果：npm run build ✓（组长独立复跑）；功能面（四列表格、门控、报告切换、进度带篇名、mockBatch/单篇回归）交付走查证据齐全。不通过项：高度稳定硬验收项（范围 1 末条，用户补充裁定 b44a48d）未实现——表格 sticky 无高度上限、与报告共用单一滚动容器（交付报告假设 5）；子代理开工早于任务卡修订，属预期返工。另 design.md §10 未同步。返工卡：TASK-050-fix（剩余范围：高度/滚动重构 + 几何走查证据 + 文档同步），首轮改动保留在工作区。
-- [2026-12-30] 返工后验收：通过（与 TASK-050-fix 合并验收）。组长独立复跑：npm run build ✓；task050fix-cdp-check.mjs 几何实测——运行中/结束左列、进度带、表格容器、报告区、状态栏 rect 全一致；报告区 scrollTop=240 时表格 scrollTop=0 且可见；注入至 15 行表格封顶 224px（14rem）出纵向滚动、表头 sticky、报告区 scrollTop 不受影响；长短报告切换零位移；单篇模式表格隐藏、报告区独立滚动。task050-cdp-check.mjs 功能复跑——四列齐全、paper-1 done/报告可点、paper-2 error/报告禁用、paper-3 partial/报告可点、进度带篇名、打开文件夹路径正确、单篇与 mockPartial 零回归、控制台异常 0。提交：<hash>
+- [2026-12-30] 返工后验收：通过（与 TASK-050-fix 合并验收）。组长独立复跑：npm run build ✓；task050fix-cdp-check.mjs 几何实测——运行中/结束左列、进度带、表格容器、报告区、状态栏 rect 全一致；报告区 scrollTop=240 时表格 scrollTop=0 且可见；注入至 15 行表格封顶 224px（14rem）出纵向滚动、表头 sticky、报告区 scrollTop 不受影响；长短报告切换零位移；单篇模式表格隐藏、报告区独立滚动。task050-cdp-check.mjs 功能复跑——四列齐全、paper-1 done/报告可点、paper-2 error/报告禁用、paper-3 partial/报告可点、进度带篇名、打开文件夹路径正确、单篇与 mockPartial 零回归、控制台异常 0。提交：ef874a2

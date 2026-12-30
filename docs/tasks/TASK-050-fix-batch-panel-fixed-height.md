@@ -41,4 +41,4 @@ TASK-050 首轮交付功能走查通过，但**高度稳定硬验收项未实现
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过（与 TASK-050 合并验收，证据见 TASK-050 卡返工后验收记录）。检查要点：panel-report flex 纵向自身不滚动、表格 flex:none max-height:14rem 独立纵滚、report-scroll flex:1 min-height:0 独立纵滚、状态文本固定 40px 行高消除横向滚动条出现时的 10px 行高抖动、窄屏响应式保留、design.md §10 已同步、main.ts 仅 3 处滚动复位引用最小改动。提交：<hash>
+- [2026-12-30] 验收：通过（与 TASK-050 合并验收，证据见 TASK-050 卡返工后验收记录）。检查要点：panel-report flex 纵向自身不滚动、表格 flex:none max-height:14rem 独立纵滚、report-scroll flex:1 min-height:0 独立纵滚、状态文本固定 40px 行高消除横向滚动条出现时的 10px 行高抖动、窄屏响应式保留、design.md §10 已同步、main.ts 仅 3 处滚动复位引用最小改动。提交：ef874a2
