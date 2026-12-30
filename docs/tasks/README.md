@@ -79,7 +79,7 @@
 | [TASK-050-fix](TASK-050-fix-batch-panel-fixed-height.md) | 批量表格与报告区各自固定高度独立滚动（用户补充裁定）+ 几何走查 + design 同步 | TASK-050 | Accepted |
 | [TASK-051](TASK-051-rebuild-0.1.2-local-refresh.md) | 重建 0.1.2 sidecar+NSIS、静默装机刷新、证书注入冒烟与真实窗口验证（仅本地，不发布） | TASK-048~050 | Accepted |
 | [TASK-052](TASK-052-settings-tabs-export-wording.md) | 设置页四选项卡（左侧纵向加宽）与导出文案修正（ADR-0018） | TASK-049、050 | Accepted |
-| [TASK-053](TASK-053-guide-screenshot-runs.md) | 三模式教程截图采集（组长内置浏览器代截，用户授权；演示数据声明） | TASK-052、056 | Pending |
+| [TASK-053](TASK-053-guide-screenshot-runs.md) | 三模式教程截图采集（组长内置浏览器代截，用户授权；演示数据声明） | TASK-052、056 | Accepted |
 | [TASK-054](TASK-054-usage-guide-modal.md) | 使用向导按钮与三选项卡图文模态（ADR-0018） | TASK-052、053 | Pending |
 | [TASK-055](TASK-055-max-tokens-probe-backend.md) | 截断排查实测（证书探针）与 max_tokens 参数化 CLI/env/配置（ADR-0019，与 052 并行） | TASK-045 | Accepted |
 | [TASK-056](TASK-056-desktop-max-tokens-setting.md) | 桌面 max_tokens textbox 与经典值/最大值帮助信息、Rust 注入（ADR-0019） | TASK-052、055 | Accepted |
