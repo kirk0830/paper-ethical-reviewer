@@ -87,4 +87,5 @@
 | [TASK-058](TASK-058-boundary-contract-probe-unified-ingest.md) | 端点 json_schema 探针 + 摄入统一归一化→校验（ADR-0021，根因闭环） | TASK-057 | Accepted |
 | [TASK-059](TASK-059-rebuild-0.1.2-inplace-full.md) | 原地重建 0.1.2 全量改动并装机刷新+真实窗口验证（仅本地，发布稍后再定） | TASK-048~058、060 | Accepted |
 | [TASK-060](TASK-060-user-facing-copy-sanitize.md) | 用户可见文案去内部化：max_tokens 帮助重写+泄露审计（用户纠正） | TASK-056、054 | Accepted |
+| [TASK-061](TASK-061-release-0.1.2-push-tag-ci.md) | 0.1.2 公开发布：push+tag+CI Release 核验+装机对齐（用户授权；证书不进公开渠道） | TASK-059 | Pending |
 
