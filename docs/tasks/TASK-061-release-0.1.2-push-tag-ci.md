@@ -1,6 +1,6 @@
 # TASK-061: 0.1.2 公开发布（push + tag + CI Release + 装机对齐）
 
-- 状态：Pending
+- 状态：Accepted
 - 依赖：TASK-059（0.1.2 全量验收）、TASK-031（release workflow）、TASK-047（0.1.1 发布范本）
 - 派发对象：`-bqiao` 子代理（发布执行）
 - 授权：用户 2026-12-31 明确同意 push 与 release
@@ -32,3 +32,7 @@
 ## 交付报告格式
 
 scratch/TASK-061-delivery.md：push/tag/CI run 证据、Release 核验（digest 比对）、正文最终稿、装机取证、安全核对、假设与待决。回复 ≤150 字。
+
+## 验收记录
+
+- [2026-12-31] 验收：通过。组长独立核验：git ls-remote master=ce52d74、tag v0.1.2=b2eed161（peeled ce52d74）；API 回读 Release v0.1.2 draft=false、单资产 42,087,753 B、digest sha256:d53aab48… 与组长自算下载 sha256 逐字一致；正文面向用户中文、禁词扫描零命中；装机三件套 0.1.2（CI 包）；资产无 .cert、dist/handoff gitignore 确认。CI run 52789598946 success。备注：gh 缺失改 REST API、DNS 固定 IP 均为合理替代（未改 git 配置）。提交：<hash>
