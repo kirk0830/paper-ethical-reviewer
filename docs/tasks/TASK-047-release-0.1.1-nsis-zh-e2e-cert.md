@@ -1,6 +1,6 @@
 # TASK-047: v0.1.1 打包发布准备、NSIS 简体中文、实机安装与证书注入真实冒烟（ADR-0016）
 
-- 状态：Pending
+- 状态：In Progress
 - 依赖：TASK-045、TASK-046（均已验收通过并由组长提交）
 - 设计依据：**`docs/adr/0016-long-paper-stability-partial-json-progress-cache.md` §8–§10（必读）**，ADR-0014（构建与发布纪律）
 - 工作目录：`E:\paper-ethical-reviewer`

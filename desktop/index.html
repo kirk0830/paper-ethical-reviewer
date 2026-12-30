@@ -538,6 +538,41 @@
               </div>
             </section>
 
+            <section class="form-section" aria-labelledby="cache-section-label">
+              <div class="section-head">
+                <h3 id="cache-section-label" class="section-label">
+                  缓存与存储
+                </h3>
+                <span class="section-note">留空使用系统默认目录</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="cache-dir-input">缓存目录</label>
+                <div class="path-input-row">
+                  <input
+                    id="cache-dir-input"
+                    class="input"
+                    type="text"
+                    placeholder="留空则使用系统默认缓存目录（%LOCALAPPDATA%\...）"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="cache-dir-browse-btn"
+                    type="button"
+                    class="btn btn--secondary"
+                  >
+                    浏览…
+                  </button>
+                </div>
+                <p class="hint">
+                  缓存用于存放 OCR 文本结果、页面渲染图像和分批审查断点续跑中间文件；默认位于系统盘（C
+                  盘）用户目录，建议选择 D 盘/E
+                  盘等数据盘中的文件夹，避免占用 C
+                  盘空间。保存后对后续运行生效。
+                </p>
+              </div>
+            </section>
+
             <section class="form-section" aria-labelledby="forensics-section-label">
               <div class="section-head">
                 <h3 id="forensics-section-label" class="section-label">
@@ -602,6 +637,77 @@
             <button id="settings-save-btn" type="button" class="btn btn--primary">
               <span class="btn__spinner" data-spinner hidden></span>
               <span>保存</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="cache-dir-modal"
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cache-dir-modal-title"
+        hidden
+      >
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2 id="cache-dir-modal-title" class="modal-title">
+              选择缓存目录
+            </h2>
+          </div>
+          <div class="modal-body">
+            <div
+              id="cache-dir-modal-error"
+              class="form-error"
+              role="alert"
+              hidden
+            ></div>
+            <p class="cache-intro">
+              缓存用于存放 OCR 文本结果、页面渲染图像和分批审查断点续跑中间文件。默认位于系统盘（C
+              盘）用户目录；若担心占用 C 盘空间，建议选择 D 盘/E
+              盘等数据盘中的文件夹（如
+              <span class="cache-intro__path">D:\paper-review-cache</span
+              >）。该选择以后仍可在「设置 → 缓存与存储」中修改。
+            </p>
+            <div class="field">
+              <label class="field-label" for="first-cache-dir-input"
+                >缓存目录</label
+              >
+              <div class="path-input-row">
+                <input
+                  id="first-cache-dir-input"
+                  class="input"
+                  type="text"
+                  placeholder="例如 D:\paper-review-cache"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  id="first-cache-dir-browse-btn"
+                  type="button"
+                  class="btn btn--secondary"
+                >
+                  浏览…
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button
+              id="first-cache-dir-default-btn"
+              type="button"
+              class="btn btn--secondary"
+            >
+              使用默认缓存目录
+            </button>
+            <button
+              id="first-cache-dir-confirm-btn"
+              type="button"
+              class="btn btn--primary"
+              disabled
+            >
+              确认所选目录
             </button>
           </div>
         </div>

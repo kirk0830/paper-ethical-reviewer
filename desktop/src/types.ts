@@ -36,6 +36,8 @@ export interface Settings {
   forensics_vision_base_url: string;
   forensics_vision_model: string;
   cert_installed: boolean;
+  cache_dir: string;
+  cache_dir_prompted: boolean;
 }
 
 export interface RunEventPayload {

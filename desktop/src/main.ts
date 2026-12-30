@@ -29,9 +29,15 @@ const MAX_LOG_LINES = 5000;
 const STICK_THRESHOLD = 40;
 
 type Theme = 'light' | 'dark';
-type StepName = 'extract' | 'llm' | 'report';
+type StepKey = string;
 type StepState = 'pending' | 'active' | 'done' | 'error' | 'skip';
 type RunKind = 'review' | 'extract';
+
+const BASE_STEPS: ReadonlyArray<{ key: StepKey; label: string }> = [
+  { key: 'extract', label: '文本抽取' },
+  { key: 'llm', label: '模型审查' },
+  { key: 'report', label: '报告生成' },
+];
 
 // ---------- DOM references ----------
 
@@ -108,12 +114,30 @@ const forensicsVisionBaseUrlInput = byId<HTMLInputElement>(
 const forensicsVisionModelInput = byId<HTMLInputElement>(
   'forensics-vision-model-input',
 );
+const cacheDirInput = byId<HTMLInputElement>('cache-dir-input');
+const cacheDirBrowseBtn = byId<HTMLButtonElement>('cache-dir-browse-btn');
 const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
 const settingsError = byId<HTMLDivElement>('settings-error');
 const settingsCancelBtn = byId<HTMLButtonElement>('settings-cancel-btn');
 const settingsSaveBtn = byId<HTMLButtonElement>('settings-save-btn');
 const saveSpinner = settingsSaveBtn.querySelector<HTMLSpanElement>('[data-spinner]');
+
+const cacheDirModal = byId<HTMLDivElement>('cache-dir-modal');
+const cacheDirModalCard = cacheDirModal.querySelector<HTMLDivElement>(
+  '.modal-card',
+);
+const cacheDirModalError = byId<HTMLDivElement>('cache-dir-modal-error');
+const firstCacheDirInput = byId<HTMLInputElement>('first-cache-dir-input');
+const firstCacheDirBrowseBtn = byId<HTMLButtonElement>(
+  'first-cache-dir-browse-btn',
+);
+const firstCacheDirConfirmBtn = byId<HTMLButtonElement>(
+  'first-cache-dir-confirm-btn',
+);
+const firstCacheDirDefaultBtn = byId<HTMLButtonElement>(
+  'first-cache-dir-default-btn',
+);
 
 const modelModal = byId<HTMLDivElement>('model-modal');
 const modelModalCard = modelModal.querySelector<HTMLDivElement>('.modal-card');
@@ -186,6 +210,8 @@ let modelModalOpener: HTMLElement | null = null;
 let lastRunError = '';
 let lastRunSucceeded = false;
 let saveQueue: Promise<void> = Promise.resolve();
+let mergeStarted = false;
+let cacheDirPromptSaving = false;
 
 let logStick = true;
 
@@ -197,6 +223,7 @@ interface RunDetails {
   pages?: number;
   model?: string;
   mode?: string;
+  batch?: string;
   calls?: number;
   tokens?: string;
   elapsed?: string;
@@ -415,6 +442,8 @@ function cloneSettings(value: Settings): Settings {
     forensics_vision_base_url: value.forensics_vision_base_url,
     forensics_vision_model: value.forensics_vision_model,
     cert_installed: value.cert_installed,
+    cache_dir: value.cache_dir,
+    cache_dir_prompted: value.cache_dir_prompted,
   };
 }
 
@@ -526,61 +555,232 @@ function clearPathError(): void {
 
 // ---------- Progress band / steps / details ----------
 
-function stepElement(name: StepName): HTMLLIElement {
-  const element = stepsEl.querySelector<HTMLLIElement>(
-    `[data-step="${name}"]`,
-  );
-  if (element === null) {
-    throw new Error(`缺少步骤元素: ${name}`);
-  }
-  return element;
+function allStepNodes(): HTMLLIElement[] {
+  return Array.from(stepsEl.querySelectorAll<HTMLLIElement>('li.step'));
 }
 
-function setStep(name: StepName, state: StepState): void {
-  const element = stepElement(name);
-  element.dataset.state = state;
-  const dot = element.querySelector<HTMLSpanElement>('.step__dot');
-  if (dot === null) {
+function stepElement(key: StepKey): HTMLLIElement | null {
+  for (const node of allStepNodes()) {
+    if (node.dataset.step === key) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function scrollActiveStepIntoBand(element: HTMLElement): void {
+  if (stepsEl.scrollWidth <= stepsEl.clientWidth) {
     return;
   }
-  if (state === 'done') {
-    dot.innerHTML = icon('check', 10);
-  } else if (state === 'error') {
-    dot.innerHTML = icon('alert', 10);
-  } else if (state === 'skip') {
-    dot.innerHTML = icon('minus', 10);
+  const target =
+    element.offsetLeft - (stepsEl.clientWidth - element.offsetWidth) / 2;
+  const maxScroll = Math.max(0, stepsEl.scrollWidth - stepsEl.clientWidth);
+  const left = Math.min(Math.max(0, target), maxScroll);
+  if (typeof stepsEl.scrollTo === 'function') {
+    stepsEl.scrollTo({ left, behavior: 'smooth' });
   } else {
-    dot.innerHTML = '';
+    stepsEl.scrollLeft = left;
   }
+}
+
+function setStep(key: StepKey, state: StepState): boolean {
+  const element = stepElement(key);
+  if (element === null) {
+    return false;
+  }
+  element.dataset.state = state;
+  const dot = element.querySelector<HTMLSpanElement>('.step__dot');
+  if (dot !== null) {
+    if (state === 'done') {
+      dot.innerHTML = icon('check', 10);
+    } else if (state === 'error') {
+      dot.innerHTML = icon('alert', 10);
+    } else if (state === 'skip') {
+      dot.innerHTML = icon('minus', 10);
+    } else {
+      dot.innerHTML = '';
+    }
+  }
+  if (state === 'active') {
+    scrollActiveStepIntoBand(element);
+  }
+  return true;
+}
+
+function createStepElement(
+  key: StepKey,
+  label: string,
+  state: StepState,
+): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = 'step';
+  item.dataset.step = key;
+  item.dataset.state = state;
+  const labelEl = document.createElement('span');
+  labelEl.className = 'step__label';
+  labelEl.textContent = label;
+  const dot = document.createElement('span');
+  dot.className = 'step__dot';
+  item.append(labelEl, dot);
+  return item;
+}
+
+function resetBaseSteps(): void {
+  stepsEl.replaceChildren(
+    ...BASE_STEPS.map((step) =>
+      createStepElement(step.key, step.label, 'pending'),
+    ),
+  );
+  stepsEl.scrollLeft = 0;
 }
 
 function resetSteps(kind: RunKind): void {
+  mergeStarted = false;
+  resetBaseSteps();
   setStep('extract', 'pending');
   setStep('llm', kind === 'extract' ? 'skip' : 'pending');
   setStep('report', kind === 'extract' ? 'skip' : 'pending');
 }
 
+function hasDynamicBatchSteps(): boolean {
+  return allStepNodes().some((node) => {
+    const key = node.dataset.step ?? '';
+    return key.startsWith('llm-') || key === 'merge';
+  });
+}
+
+function findFirstPendingBatchKey(): StepKey | null {
+  for (const node of allStepNodes()) {
+    const key = node.dataset.step ?? '';
+    if (!key.startsWith('llm-')) {
+      continue;
+    }
+    const state = node.dataset.state;
+    if (state !== 'done' && state !== 'error') {
+      return key;
+    }
+  }
+  return null;
+}
+
+function applyBatchPlan(total: number): void {
+  const extractNode = stepElement('extract');
+  const reportNode = stepElement('report');
+  const fragment = document.createDocumentFragment();
+  if (extractNode !== null) {
+    fragment.appendChild(extractNode);
+  }
+  for (let index = 1; index <= total; index += 1) {
+    fragment.appendChild(
+      createStepElement(`llm-${index}`, `审查（${index}/${total}）`, 'pending'),
+    );
+  }
+  fragment.appendChild(createStepElement('merge', '合并', 'pending'));
+  if (reportNode !== null) {
+    fragment.appendChild(reportNode);
+  }
+  stepsEl.replaceChildren(fragment);
+  stepsEl.scrollLeft = 0;
+}
+
+function ensureSingleLlmStep(): void {
+  const llmNode = stepElement('llm');
+  if (llmNode !== null) {
+    setStep('llm', 'active');
+    return;
+  }
+  const extractState = (stepElement('extract')?.dataset.state ??
+    'pending') as StepState;
+  resetBaseSteps();
+  if (extractState !== 'pending') {
+    setStep('extract', extractState);
+  }
+  setStep('llm', 'active');
+}
+
 function markActiveStepError(): void {
-  for (const name of ['extract', 'llm', 'report'] as StepName[]) {
-    if (stepElement(name).dataset.state === 'active') {
-      setStep(name, 'error');
+  for (const node of allStepNodes()) {
+    if (node.dataset.state === 'active') {
+      setStep(node.dataset.step ?? '', 'error');
       return;
     }
+  }
+  const mergeNode = stepElement('merge');
+  if (mergeNode !== null && mergeNode.dataset.state === 'pending') {
+    setStep('merge', 'error');
   }
 }
 
 function finalizeSteps(failed: number, cancelled: boolean): void {
-  for (const name of ['extract', 'llm', 'report'] as StepName[]) {
-    if (stepElement(name).dataset.state !== 'active') {
+  for (const node of allStepNodes()) {
+    if (node.dataset.state !== 'active') {
       continue;
     }
+    const key = node.dataset.step ?? '';
     if (cancelled) {
-      setStep(name, 'skip');
+      setStep(key, 'skip');
     } else if (failed > 0) {
-      setStep(name, 'error');
+      setStep(key, 'error');
     } else {
-      setStep(name, 'done');
+      setStep(key, 'done');
     }
+  }
+}
+
+function parsePages(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item) => Number(item))
+    .filter((item) => Number.isFinite(item));
+}
+
+function formatPageRanges(pages: number[]): string {
+  const unique = Array.from(new Set(pages)).sort((a, b) => a - b);
+  if (unique.length === 0) {
+    return '';
+  }
+  const ranges: string[] = [];
+  let start = unique[0];
+  let prev = unique[0];
+  for (const page of unique.slice(1)) {
+    if (page === prev + 1) {
+      prev = page;
+      continue;
+    }
+    ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+    start = page;
+    prev = page;
+  }
+  ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+  return `第 ${ranges.join('、')} 页`;
+}
+
+function formatBatchTarget(documentName: string, pages: number[]): string {
+  const pagesDesc = formatPageRanges(pages);
+  const parts: string[] = [];
+  if (documentName.length > 0) {
+    parts.push(documentName);
+  }
+  if (pagesDesc.length > 0) {
+    parts.push(pagesDesc);
+  }
+  return parts.join(' ');
+}
+
+function batchPhaseLabel(phase: string): string {
+  switch (phase) {
+    case 'retry':
+      return '加大预算重试';
+    case 'split':
+      return '二分降批';
+    case 'salvage':
+      return '容错抢救';
+    case 'sub_batch':
+      return '审查子批';
+    default:
+      return phase.length > 0 ? phase : '处理中';
   }
 }
 
@@ -592,6 +792,7 @@ const DETAIL_ROWS: Array<[keyof RunDetails, string]> = [
   ['pages', '页数'],
   ['model', '模型'],
   ['mode', '模式'],
+  ['batch', '当前批次'],
   ['calls', '调用次数'],
   ['tokens', 'prompt/completion tokens'],
   ['elapsed', '耗时'],
@@ -627,6 +828,7 @@ function clearPerPaperDetails(): void {
   delete runDetails.pages;
   delete runDetails.model;
   delete runDetails.mode;
+  delete runDetails.batch;
   delete runDetails.calls;
   delete runDetails.tokens;
   renderDetails();
@@ -934,8 +1136,121 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       const model = String(payload.model ?? '');
       runDetails.model = model;
       renderDetails();
-      setStep('llm', 'active');
-      setStatusLine(`正在进行 LLM 审查：模型 ${model}`);
+      const pendingBatchKey = findFirstPendingBatchKey();
+      if (pendingBatchKey !== null) {
+        setStep(pendingBatchKey, 'active');
+      } else {
+        setStep('llm', 'active');
+      }
+      setStatusLine(`正在准备 LLM 审查：模型 ${model}`);
+      break;
+    }
+    case 'llm_plan': {
+      const mode = String(payload.mode ?? '');
+      const batches = Number(payload.batches ?? 0);
+      if (mode === 'map-reduce' && Number.isFinite(batches) && batches >= 1) {
+        applyBatchPlan(Math.floor(batches));
+        runDetails.mode = 'map-reduce';
+        renderDetails();
+        setStatusLine(`已规划分批审查：共 ${Math.floor(batches)} 批`);
+      } else if (mode === 'single') {
+        ensureSingleLlmStep();
+        runDetails.mode = 'single';
+        renderDetails();
+        setStatusLine('采用单次审查模式');
+      }
+      break;
+    }
+    case 'batch_started': {
+      const index = Number(payload.index ?? 0);
+      const total = Number(payload.total ?? 0);
+      const documentName = String(payload.document ?? '');
+      const pages = parsePages(payload.pages);
+      const target = formatBatchTarget(documentName, pages);
+      const targetText = target.length > 0 ? `（${target}）` : '';
+      runDetails.mode = 'map-reduce';
+      runDetails.batch = `第 ${index}/${total} 批${targetText}`;
+      renderDetails();
+      setStep(`llm-${index}`, 'active');
+      setStatusLine(`正在审查第 ${index}/${total} 批${targetText}`);
+      break;
+    }
+    case 'batch_progress': {
+      const index = Number(payload.index ?? 0);
+      const total = Number(payload.total ?? 0);
+      const phase = String(payload.phase ?? '');
+      const detail = String(payload.detail ?? '').trim();
+      const batchKey = `llm-${index}`;
+      const node = stepElement(batchKey);
+      if (node !== null && node.dataset.state === 'pending') {
+        setStep(batchKey, 'active');
+      }
+      if (detail.length > 0) {
+        const hasBatchNo = detail.includes(`第 ${index}/${total} 批`);
+        setStatusLine(
+          hasBatchNo ? detail : `第 ${index}/${total} 批：${detail}`,
+        );
+        runDetails.batch = detail;
+      } else {
+        const label = `第 ${index}/${total} 批（${batchPhaseLabel(phase)}）`;
+        setStatusLine(label);
+        runDetails.batch = label;
+      }
+      renderDetails();
+      break;
+    }
+    case 'batch_finished': {
+      const index = Number(payload.index ?? 0);
+      const total = Number(payload.total ?? 0);
+      const status = String(payload.status ?? '');
+      const issues = Number(payload.issues ?? 0);
+      const batchKey = `llm-${index}`;
+      let summary = '';
+      if (status === 'cached') {
+        setStep(batchKey, 'done');
+        appendLog(
+          `[提示] 第 ${index}/${total} 批命中批次缓存，未重复消耗 tokens`,
+        );
+        summary = `第 ${index}/${total} 批命中批次缓存（${issues} 条问题）`;
+      } else if (status === 'salvaged') {
+        setStep(batchKey, 'done');
+        appendLog(
+          `[提示] 第 ${index}/${total} 批经容错抢救保留部分内容，详见报告审查局限`,
+        );
+        summary = `第 ${index}/${total} 批容错抢救完成（${issues} 条问题，存在漏报风险）`;
+      } else if (status === 'failed') {
+        setStep(batchKey, 'error');
+        appendLog(`[提示] 第 ${index}/${total} 批审查失败，继续后续批次`);
+        summary = `第 ${index}/${total} 批审查失败，继续后续批次`;
+      } else {
+        setStep(batchKey, 'done');
+        summary = `第 ${index}/${total} 批审查完成（${issues} 条问题）`;
+      }
+      runDetails.batch = summary;
+      renderDetails();
+      setStatusLine(summary);
+      break;
+    }
+    case 'merge_started': {
+      const total = Number(payload.total ?? 0);
+      const succeeded = Number(payload.succeeded ?? 0);
+      mergeStarted = true;
+      setStep('merge', 'active');
+      runDetails.batch = `合并中（成功 ${succeeded}/${total} 批）`;
+      renderDetails();
+      setStatusLine(
+        `正在合并各批次审查结果（成功 ${succeeded}/${total} 批）`,
+      );
+      break;
+    }
+    case 'merge_finished': {
+      const fallback = Boolean(payload.fallback);
+      setStep('merge', 'done');
+      runDetails.batch = fallback
+        ? '合并完成（已采用规则兜底合并）'
+        : '合并完成';
+      renderDetails();
+      setStatusLine(`合并完成${fallback ? '（已采用规则兜底合并）' : ''}`);
       break;
     }
     case 'llm_finished': {
@@ -947,7 +1262,19 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       runDetails.calls = calls;
       runDetails.tokens = `${promptTokens} / ${completionTokens}`;
       renderDetails();
-      setStep('llm', 'done');
+      if (hasDynamicBatchSteps()) {
+        for (const node of allStepNodes()) {
+          const key = node.dataset.step ?? '';
+          const state = node.dataset.state;
+          if (key.startsWith('llm-') && state !== 'done' && state !== 'error') {
+            setStep(key, 'done');
+          } else if (key === 'merge' && mergeStarted && state === 'active') {
+            setStep('merge', 'done');
+          }
+        }
+      } else {
+        setStep('llm', 'done');
+      }
       setStatusLine(
         `LLM 审查完成（模式 ${mode}，调用 ${calls} 次，` +
           `prompt ${promptTokens} / completion ${completionTokens} tokens）`,
@@ -973,32 +1300,57 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
     case 'paper_failed': {
       const paperId = String(payload.paper_id ?? '');
       const error = String(payload.error ?? '');
-      markActiveStepError();
+      const partial = payload.partial === true;
       runDetails.paper = paperId;
       renderDetails();
+      if (partial) {
+        for (const node of allStepNodes()) {
+          if (node.dataset.state === 'active') {
+            setStep(node.dataset.step ?? '', 'done');
+          }
+        }
+        lastRunError = `部分审查完成（存在未覆盖页）：${paperId}：${error}`;
+        lastRunSucceeded = false;
+        setStatusLine(lastRunError);
+        appendLog(
+          `[提示] 部分审查完成：${paperId}，已生成部分报告，失败详情见报告审查局限`,
+        );
+        break;
+      }
+      markActiveStepError();
       lastRunError = `论文处理失败：${paperId}：${error}`;
       lastRunSucceeded = false;
       setStatusLine(`论文处理失败：${paperId}：${error}`);
+      appendLog(`[错误] 论文处理失败：${paperId}：${error}`);
       break;
     }
     case 'run_finished': {
       const ok = Number(payload.ok ?? 0);
       const failed = Number(payload.failed ?? 0);
       const cancelled = Boolean(payload.cancelled);
+      const partialFailure =
+        !cancelled && failed > 0 && lastRunError.includes('部分审查完成');
       runFinishedSeen = true;
       stopElapsed();
       finalizeSteps(failed, cancelled);
       const suffix = cancelled ? '（已取消）' : '';
-      setStatusLine(`运行结束：成功 ${ok} 篇，失败 ${failed} 篇${suffix}`);
-      if (cancelled) {
-        lastRunError = '';
-        lastRunSucceeded = false;
-      } else if (failed > 0 || ok === 0) {
-        lastRunError = `运行结束：成功 ${ok} 篇，失败 ${failed} 篇`;
+      if (partialFailure) {
+        setStatusLine(
+          `运行结束：部分审查完成，失败 ${failed} 篇（报告已生成，含未覆盖页）`,
+        );
         lastRunSucceeded = false;
       } else {
-        lastRunError = '';
-        lastRunSucceeded = true;
+        setStatusLine(`运行结束：成功 ${ok} 篇，失败 ${failed} 篇${suffix}`);
+        if (cancelled) {
+          lastRunError = '';
+          lastRunSucceeded = false;
+        } else if (failed > 0 || ok === 0) {
+          lastRunError = `运行结束：成功 ${ok} 篇，失败 ${failed} 篇`;
+          lastRunSucceeded = false;
+        } else {
+          lastRunError = '';
+          lastRunSucceeded = true;
+        }
       }
       setRunning(false);
       updateGlobalStatus();
@@ -1018,7 +1370,15 @@ function handleRunExit(payload: RunExitPayload): void {
     )}`,
   );
   const cancelledText = payload.cancelled ? '（已取消）' : '';
-  setStatusLine(`进程已退出：退出码 ${payload.code}${cancelledText}`);
+  const partialExit =
+    !payload.cancelled &&
+    payload.code !== 0 &&
+    lastRunError.includes('部分审查完成');
+  setStatusLine(
+    partialExit
+      ? `进程已退出：退出码 ${payload.code}（部分审查完成，报告已生成，含未覆盖页）`
+      : `进程已退出：退出码 ${payload.code}${cancelledText}`,
+  );
   if (!runFinishedSeen) {
     finalizeSteps(payload.code === 0 ? 0 : 1, payload.cancelled);
   }
@@ -1028,6 +1388,8 @@ function handleRunExit(payload: RunExitPayload): void {
   } else if (payload.code === 0) {
     lastRunError = '';
     lastRunSucceeded = true;
+  } else if (partialExit) {
+    lastRunSucceeded = false;
   } else {
     lastRunError = `进程退出码 ${payload.code}`;
     lastRunSucceeded = false;
@@ -1408,6 +1770,7 @@ function applySettingsToModal(settings: Settings): void {
   forensicsEnabledInput.checked = settings.forensics_enabled;
   forensicsVisionBaseUrlInput.value = settings.forensics_vision_base_url;
   forensicsVisionModelInput.value = settings.forensics_vision_model;
+  cacheDirInput.value = settings.cache_dir;
   renderHomeControls();
   updateGlobalStatus();
   updateActionButtons();
@@ -1417,6 +1780,13 @@ function buildSettingsFromModal(): Settings {
   const base = currentSettings;
   const locked = certLocked && base !== null;
   const baseOcr = base?.ocr;
+  const cacheDir = cacheDirInput.value.trim();
+  const baseCacheDir = base?.cache_dir ?? '';
+  const cacheChanged = base === null || cacheDir !== baseCacheDir;
+  const cacheDirPrompted =
+    base === null
+      ? true
+      : cacheChanged || cacheDir.length > 0 || base.cache_dir_prompted;
   const ocr: OcrConfig = {
     mode: ocrModeSelect.value,
     cloud_provider: ocrProviderSelect.value,
@@ -1452,6 +1822,8 @@ function buildSettingsFromModal(): Settings {
     forensics_vision_base_url: forensicsVisionBaseUrlInput.value.trim(),
     forensics_vision_model: forensicsVisionModelInput.value.trim(),
     cert_installed: base?.cert_installed ?? false,
+    cache_dir: cacheDir,
+    cache_dir_prompted: cacheDirPrompted,
   };
 }
 
@@ -1494,6 +1866,7 @@ function closeSettings(): void {
   apiKeyInput.value = '';
   mineruTokenInput.value = '';
   paddleKeyInput.value = '';
+  cacheDirInput.value = '';
   apiKeyInput.type = 'password';
   mineruTokenInput.type = 'password';
   paddleKeyInput.type = 'password';
@@ -1584,6 +1957,103 @@ async function saveSettings(): Promise<void> {
     if (saveSpinner !== null) {
       saveSpinner.hidden = true;
     }
+  }
+}
+
+// ---------- First-launch cache directory modal ----------
+
+function showCacheDirModalError(message: string): void {
+  cacheDirModalError.textContent = message;
+  cacheDirModalError.hidden = false;
+}
+
+function hideCacheDirModalError(): void {
+  cacheDirModalError.textContent = '';
+  cacheDirModalError.hidden = true;
+}
+
+function updateFirstCacheConfirmState(): void {
+  firstCacheDirConfirmBtn.disabled =
+    cacheDirPromptSaving || firstCacheDirInput.value.trim().length === 0;
+}
+
+function setFirstCacheBusy(busy: boolean): void {
+  cacheDirPromptSaving = busy;
+  firstCacheDirBrowseBtn.disabled = busy;
+  firstCacheDirDefaultBtn.disabled = busy;
+  updateFirstCacheConfirmState();
+}
+
+function promptCacheDirIfNeeded(): void {
+  const settings = currentSettings;
+  if (settings === null || settings.cache_dir_prompted) {
+    return;
+  }
+  hideCacheDirModalError();
+  firstCacheDirInput.value = settings.cache_dir;
+  updateFirstCacheConfirmState();
+  cacheDirModal.hidden = false;
+  firstCacheDirInput.focus();
+}
+
+async function browseCacheDir(input: HTMLInputElement): Promise<void> {
+  try {
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: '选择缓存目录',
+    });
+    if (selected !== null) {
+      input.value = selected;
+      if (input === firstCacheDirInput) {
+        hideCacheDirModalError();
+        updateFirstCacheConfirmState();
+      }
+    }
+  } catch (error) {
+    const message = errorMessage(error);
+    if (input === firstCacheDirInput) {
+      showCacheDirModalError(`打开文件夹对话框失败：${message}`);
+    }
+    appendLog(`[错误] 打开文件夹对话框失败：${message}`);
+  }
+}
+
+async function persistCacheDirChoice(cacheDir: string): Promise<void> {
+  if (cacheDirPromptSaving) {
+    return;
+  }
+  setFirstCacheBusy(true);
+  hideCacheDirModalError();
+  try {
+    const latest = await invoke<Settings>('get_settings');
+    const next = cloneSettings(latest);
+    next.cache_dir = cacheDir;
+    next.cache_dir_prompted = true;
+    await invoke<void>('save_settings', { settings: next });
+    currentSettings = next;
+    firstCacheDirInput.value = cacheDir;
+    cacheDirInput.value = cacheDir;
+    cacheDirModal.hidden = true;
+    setFirstCacheBusy(false);
+    appendLog(
+      cacheDir.length > 0
+        ? `[设置] 缓存目录已设置为：${cacheDir}`
+        : '[设置] 已选择使用系统默认缓存目录',
+    );
+    showToast(
+      cacheDir.length > 0 ? '缓存目录已保存' : '将使用系统默认缓存目录',
+      'success',
+    );
+    try {
+      await refreshSettings();
+    } catch (error) {
+      appendLog(`[错误] 刷新设置失败：${errorMessage(error)}`);
+    }
+  } catch (error) {
+    setFirstCacheBusy(false);
+    showCacheDirModalError(`保存缓存目录失败：${errorMessage(error)}`);
+    appendLog(`[错误] 保存缓存目录失败：${errorMessage(error)}`);
   }
 }
 
@@ -1822,6 +2292,49 @@ function wireEvents(): void {
     }
   });
 
+  cacheDirBrowseBtn.addEventListener('click', () => {
+    void browseCacheDir(cacheDirInput);
+  });
+  firstCacheDirBrowseBtn.addEventListener('click', () => {
+    void browseCacheDir(firstCacheDirInput);
+  });
+  firstCacheDirInput.addEventListener('input', () => {
+    hideCacheDirModalError();
+    updateFirstCacheConfirmState();
+  });
+  firstCacheDirInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!firstCacheDirConfirmBtn.disabled) {
+        void persistCacheDirChoice(firstCacheDirInput.value.trim());
+      }
+    }
+  });
+  firstCacheDirConfirmBtn.addEventListener('click', () => {
+    const value = firstCacheDirInput.value.trim();
+    if (value.length === 0) {
+      showCacheDirModalError(
+        '请输入或选择缓存目录路径，或点击「使用默认缓存目录」',
+      );
+      return;
+    }
+    void persistCacheDirChoice(value);
+  });
+  firstCacheDirDefaultBtn.addEventListener('click', () => {
+    void persistCacheDirChoice('');
+  });
+  cacheDirModal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      // First-launch dialog requires an explicit choice; Escape is ignored.
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (cacheDirModalCard !== null) {
+      trapFocus(cacheDirModalCard, event);
+    }
+  });
+
   apiKeyToggle.addEventListener('click', () => {
     apiKeyInput.type = apiKeyInput.type === 'password' ? 'text' : 'password';
     updateApiKeyToggle();
@@ -1997,6 +2510,7 @@ async function init(): Promise<void> {
     setStatusLine(`读取设置失败：${message}`);
     appendLog(`[错误] 读取设置失败：${message}`);
   }
+  promptCacheDirIfNeeded();
 }
 
 void init().catch((error: unknown) => {

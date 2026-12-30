@@ -90,6 +90,10 @@ fn default_vision_dpi() -> u32 {
     DEFAULT_VISION_DPI
 }
 
+fn default_cache_dir_prompted() -> bool {
+    true
+}
+
 impl Default for OcrConfig {
     fn default() -> Self {
         Self {
@@ -130,6 +134,10 @@ pub struct Settings {
     pub forensics_vision_model: String,
     #[serde(default)]
     pub cert_installed: bool,
+    #[serde(default)]
+    pub cache_dir: String,
+    #[serde(default = "default_cache_dir_prompted")]
+    pub cache_dir_prompted: bool,
 }
 
 impl Default for Settings {
@@ -148,6 +156,8 @@ impl Default for Settings {
             forensics_vision_base_url: String::new(),
             forensics_vision_model: String::new(),
             cert_installed: false,
+            cache_dir: String::new(),
+            cache_dir_prompted: false,
         }
     }
 }
@@ -260,6 +270,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let forensics_vision_base_url = settings.forensics_vision_base_url.trim().to_string();
     let forensics_vision_model = settings.forensics_vision_model.trim().to_string();
     let cert_installed = settings.cert_installed;
+    let cache_dir = settings.cache_dir.trim().to_string();
+    let cache_dir_prompted = settings.cache_dir_prompted || !cache_dir.is_empty();
 
     let mut models: Vec<ModelEntry> = Vec::new();
     for entry in &settings.models {
@@ -329,6 +341,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         forensics_vision_base_url,
         forensics_vision_model,
         cert_installed,
+        cache_dir,
+        cache_dir_prompted,
     })
 }
 
@@ -358,6 +372,8 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         forensics_vision_base_url: String::new(),
         forensics_vision_model: String::new(),
         cert_installed: false,
+        cache_dir: String::new(),
+        cache_dir_prompted: true,
     }
 }
 
@@ -461,7 +477,20 @@ pub fn load_settings_from(path: &Path) -> Result<Settings, String> {
     let raw = fs::read(path).map_err(|err| format!("读取设置文件失败：{err}"))?;
     let plain = unprotect_bytes(&raw)?;
     let text = String::from_utf8(plain).map_err(|_| "设置内容不是有效的 UTF-8".to_string())?;
-    if let Ok(settings) = serde_json::from_str::<Settings>(&text) {
+    if let Ok(mut settings) = serde_json::from_str::<Settings>(&text) {
+        // Old settings.dat files predate cache_dir: treat them as already prompted so
+        // upgrading users are not interrupted by the first-launch dialog.
+        let has_cache_key = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|value| {
+                value
+                    .as_object()
+                    .map(|object| object.contains_key("cache_dir"))
+            })
+            .unwrap_or(false);
+        if !has_cache_key {
+            settings.cache_dir_prompted = true;
+        }
         return validate_and_normalize(settings);
     }
     if let Ok(legacy) = serde_json::from_str::<LegacySettings>(&text) {
@@ -598,6 +627,8 @@ mod tests {
         assert_eq!(defaults.forensics_vision_base_url, "");
         assert_eq!(defaults.forensics_vision_model, "");
         assert!(!defaults.cert_installed);
+        assert_eq!(defaults.cache_dir, "");
+        assert!(!defaults.cache_dir_prompted);
     }
 
     #[test]
@@ -633,6 +664,8 @@ mod tests {
             forensics_vision_base_url: "https://vision.example/v1".to_string(),
             forensics_vision_model: "vision-model".to_string(),
             cert_installed: true,
+            cache_dir: r"E:\cache-test".to_string(),
+            cache_dir_prompted: true,
         };
         let saved = save_settings_to(&path, &settings).expect("save settings");
         assert_eq!(saved, settings);
@@ -733,6 +766,8 @@ mod tests {
         assert_eq!(migrated.forensics_vision_base_url, "");
         assert_eq!(migrated.forensics_vision_model, "");
         assert!(!migrated.cert_installed);
+        assert_eq!(migrated.cache_dir, "");
+        assert!(migrated.cache_dir_prompted);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -775,6 +810,8 @@ mod tests {
         assert_eq!(loaded.forensics_vision_base_url, "");
         assert_eq!(loaded.forensics_vision_model, "");
         assert!(!loaded.cert_installed);
+        assert_eq!(loaded.cache_dir, "");
+        assert!(loaded.cache_dir_prompted);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1047,6 +1084,131 @@ mod tests {
         assert_eq!(context_window_tokens(""), None);
         assert_eq!(context_window_tokens("2M"), None);
         assert_eq!(context_window_tokens("128000"), None);
+    }
+
+    #[test]
+    fn default_settings_require_cache_dir_prompt() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.cache_dir, "");
+        assert!(!defaults.cache_dir_prompted);
+    }
+
+    #[test]
+    fn load_old_json_without_cache_dir_marks_prompted() {
+        let dir = temp_dir("old-no-cache-dir");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let old_json = r#"{
+            "base_url": "https://old.example/v1",
+            "api_key": "sk-test-old-secret",
+            "models": [
+                {"name": "model-a", "efforts": ["low"], "context_windows": ["400K"]}
+            ],
+            "selected_model": "model-a",
+            "selected_effort": "low",
+            "selected_context_window": "400K",
+            "vision_enabled": true,
+            "vision_dpi": 150,
+            "forensics_enabled": false,
+            "forensics_vision_base_url": "",
+            "forensics_vision_model": "",
+            "cert_installed": false
+        }"#;
+        write_plain_settings(&path, old_json);
+
+        let loaded = load_settings_from(&path).expect("load old settings");
+        assert_eq!(loaded.cache_dir, "");
+        assert!(loaded.cache_dir_prompted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_json_with_cache_dir_key_respects_prompt_flag() {
+        let dir = temp_dir("cache-key-present");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        write_plain_settings(&path, r#"{"cache_dir": "", "cache_dir_prompted": false}"#);
+        let loaded = load_settings_from(&path).expect("load new settings");
+        assert_eq!(loaded.cache_dir, "");
+        assert!(!loaded.cache_dir_prompted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_new_settings_file_keeps_cache_prompt_false() {
+        let dir = temp_dir("ensure-cache-prompt");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let created = ensure_settings_file(&path).expect("ensure settings");
+        assert!(!created.cache_dir_prompted);
+        let reloaded = load_settings_from(&path).expect("reload settings");
+        assert_eq!(reloaded.cache_dir, "");
+        assert!(!reloaded.cache_dir_prompted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_and_load_preserves_cache_dir_and_marks_prompted() {
+        let dir = temp_dir("cache-dir-roundtrip");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let settings = Settings {
+            cache_dir: r"E:\cache-test".to_string(),
+            ..Settings::default()
+        };
+        let saved = save_settings_to(&path, &settings).expect("save settings");
+        assert_eq!(saved.cache_dir, r"E:\cache-test");
+        assert!(saved.cache_dir_prompted);
+        let loaded = load_settings_from(&path).expect("load settings");
+        assert_eq!(loaded.cache_dir, r"E:\cache-test");
+        assert!(loaded.cache_dir_prompted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_trims_cache_dir_and_derives_prompt_flag() {
+        let trimmed = Settings {
+            cache_dir: r"  E:\cache-test  ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(trimmed).expect("validate");
+        assert_eq!(normalized.cache_dir, r"E:\cache-test");
+        assert!(normalized.cache_dir_prompted);
+
+        let blank = Settings {
+            cache_dir: "   ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(blank).expect("validate");
+        assert_eq!(normalized.cache_dir, "");
+        assert!(!normalized.cache_dir_prompted);
+
+        let prompted_without_dir = Settings {
+            cache_dir: String::new(),
+            cache_dir_prompted: true,
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(prompted_without_dir).expect("validate");
+        assert_eq!(normalized.cache_dir, "");
+        assert!(normalized.cache_dir_prompted);
+    }
+
+    #[test]
+    fn import_certificate_keeps_cache_dir_settings() {
+        let dir = temp_dir("cert-keep-cache");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let existing = Settings {
+            base_url: "https://old.example/v1".to_string(),
+            cache_dir: r"D:\paper-review-cache".to_string(),
+            cache_dir_prompted: true,
+            ..Settings::default()
+        };
+        save_settings_to(&path, &existing).expect("seed settings");
+
+        let imported = import_certificate_at(&path, &fixture_cert_path()).expect("import");
+        assert!(imported.cert_installed);
+        assert_eq!(imported.cache_dir, r"D:\paper-review-cache");
+        assert!(imported.cache_dir_prompted);
+        let reloaded = load_settings_from(&path).expect("reload");
+        assert_eq!(reloaded.cache_dir, r"D:\paper-review-cache");
+        assert!(reloaded.cache_dir_prompted);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn fixture_cert_path() -> PathBuf {

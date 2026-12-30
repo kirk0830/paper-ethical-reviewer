@@ -24,6 +24,7 @@ pub const ENV_VISION_DPI: &str = "PAPER_REVIEW_VISION_DPI";
 pub const ENV_FORENSICS_ENABLED: &str = "PAPER_REVIEW_FORENSICS_ENABLED";
 pub const ENV_FORENSICS_VISION_BASE_URL: &str = "PAPER_REVIEW_FORENSICS_VISION_BASE_URL";
 pub const ENV_FORENSICS_VISION_MODEL: &str = "PAPER_REVIEW_FORENSICS_VISION_MODEL";
+pub const ENV_CACHE_DIR: &str = "PAPER_REVIEW_CACHE";
 pub const OCR_FALLBACK_DISABLED: &str = "none";
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -183,6 +184,7 @@ pub fn session_env(settings: &Settings) -> Vec<(String, String)> {
         ENV_FORENSICS_VISION_MODEL,
         &settings.forensics_vision_model,
     );
+    push_non_empty(&mut vars, ENV_CACHE_DIR, &settings.cache_dir);
     vars
 }
 
@@ -302,6 +304,7 @@ mod tests {
         assert!(!keys.contains(&ENV_OCR_PADDLEOCR_API_KEY));
         assert!(!keys.contains(&ENV_OCR_PADDLEOCR_URL));
         assert!(!keys.contains(&ENV_OCR_PADDLEOCR_MODEL));
+        assert!(!keys.contains(&ENV_CACHE_DIR));
 
         let filled = Settings {
             base_url: " https://api.example.com/v1 ".to_string(),
@@ -324,6 +327,31 @@ mod tests {
         assert_eq!(get(ENV_CONTEXT_WINDOW), Some("400000"));
         assert_eq!(get("PYTHONUTF8"), Some("1"));
         assert_eq!(get("PYTHONIOENCODING"), Some("utf-8"));
+    }
+
+    #[test]
+    fn session_env_injects_cache_dir_only_when_non_empty() {
+        let get = |settings: &Settings| {
+            session_env(settings)
+                .into_iter()
+                .find(|(key, _)| key == ENV_CACHE_DIR)
+                .map(|(_, value)| value)
+        };
+
+        assert_eq!(ENV_CACHE_DIR, "PAPER_REVIEW_CACHE");
+        assert_eq!(get(&Settings::default()), None);
+
+        let blank = Settings {
+            cache_dir: "   ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&blank), None);
+
+        let filled = Settings {
+            cache_dir: r"E:\paper-review-cache".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(get(&filled), Some(r"E:\paper-review-cache".to_string()));
     }
 
     #[test]

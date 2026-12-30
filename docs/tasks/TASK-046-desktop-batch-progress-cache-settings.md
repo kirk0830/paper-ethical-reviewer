@@ -1,6 +1,6 @@
 # TASK-046: 桌面进度带批次节点、部分报告展示与缓存目录设置/首次启动弹窗（ADR-0016）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-045（已验收通过并提交；其已交付 `llm_plan`/`batch_*`/`merge_*` 事件、部分报告 `paper_failed(partial=true)` 与新 sidecar）
 - 设计依据：**`docs/adr/0016-long-paper-stability-partial-json-progress-cache.md` §5、§7（必读）**，ADR-0013（进度带紧凑固定高度不抖动），TASK-045 任务卡 §4/§7 与 ADR-0016 §5.1 的事件字段契约
 - 工作目录：`E:\paper-ethical-reviewer`
@@ -109,3 +109,7 @@ export PATH="/e/paper-ethical-reviewer/.toolchains/node:/e/paper-ethical-reviewe
 ## 交付报告（≤500 字）
 
 改动文件清单、Rust 设置迁移与 `cache_dir_prompted` 规则实现摘要、`npm run build` 与 `cargo test` 真实数字、mock 演示覆盖的场景（含 URL 参数）、假设与待决、未做项（如未实机 GUI 验证需明确写）。
+
+## 验收记录
+
+- [2026-12-30] 验收：**通过（Accepted）**。组长独立复核：`npm run build`（tsc --noEmit 零错误 + vite 17 modules）✓；`cargo fmt --check` ✓、`cargo test --lib` **56 passed**（含新增 7 项缓存目录/迁移/证书保留/注入测试）✓；改动仅 desktop/ 7 文件（index.html/main.ts/mock.ts/style.css/types.ts/settings.rs/cli.rs），零新依赖、未改 src//docs//tauri.conf/版本号 ✓。**代码核验**：Settings.cache_dir/cache_dir_prompted 迁移规则正确（Default false 新用户弹窗、旧 JSON 无 cache_dir 键强制 true 老用户不打扰、legacy 迁移 true、非空目录规范化 prompted=true）；cli.rs push_non_empty 仅非空注入 PAPER_REVIEW_CACHE；证书导入保留两字段（单测证实）；applyBatchPlan 生成 审查（i/n）+合并 节点、batch_progress 保持 active 不增删节点、batch_finished failed→error 其余继续、paper_failed(partial=true) 不清报告不改 done 节点、run_finished/run-exit 保留部分完成失败语义、scrollActiveStepIntoBand 仅横向 scrollTo 不用 scrollIntoView ✓。**组长内置浏览器实跑 mock 三场景**（dev 1420）：① 正常 3 批 map-reduce 进度带动态渲染 文本抽取→审查（1/3）（2/3）（3/3）→合并→报告生成，全 done、报告加载、退出码 0；② ?mockPartial=1 第 2 批 error 红点、第 1/3 批与合并/报告 done、部分报告（含未覆盖页警示）保留加载、全局状态“运行报错：部分审查完成”、退出码 1 部分语义贯穿 run-exit；③ ?firstCache=1 弹窗标题/说明/空值禁用确认/使用默认按钮齐全，点默认后持久化关闭。三场景控制台 error 均 0 命中；split/retry 全程节点数稳定 6 ✓。假设采信：设置页仅目录变化或原 prompted=false 才置 true；全批失败 markActiveStepError 兜底 merge 置 error；Esc 不关闭首次弹窗；run-exit 保留部分完成语义。未做项：实机 GUI/安装包验证归 TASK-047（浏览器截图需面板可见，本卡以结构+实跑事件验证为准）。提交：见本卡提交哈希。

@@ -21,8 +21,15 @@ import {
 
 const MOCK_PAPER_ID = 'demo-paper-0001';
 const MOCK_REPORT_DIR = 'D:\\Downloads\\reports\\demo-paper-0001';
+const MOCK_PARTIAL_REPORT_DIR =
+  'D:\\Downloads\\reports\\demo-paper-0001-partial';
 const MOCK_FILE = 'sample-paper.pdf';
 const MOCK_CERT_FILE = 'D:\\Downloads\\paper-review-config.cert';
+const MOCK_CACHE_DIR = 'D:\\paper-review-cache';
+
+const URL_PARAMS = new URLSearchParams(window.location.search);
+const MOCK_PARTIAL = URL_PARAMS.get('mockPartial') === '1';
+const MOCK_FIRST_CACHE = URL_PARAMS.get('firstCache') === '1';
 
 function defaultOcr(): OcrConfig {
   return {
@@ -65,6 +72,8 @@ function certSettings(): Settings {
     forensics_vision_base_url: '',
     forensics_vision_model: '',
     cert_installed: true,
+    cache_dir: '',
+    cache_dir_prompted: true,
   };
 }
 
@@ -89,6 +98,9 @@ let settings: Settings = {
   forensics_vision_base_url: '',
   forensics_vision_model: '',
   cert_installed: false,
+  cache_dir: '',
+  // Default preview skips the first-launch dialog; `?firstCache=1` shows it.
+  cache_dir_prompted: !MOCK_FIRST_CACHE,
 };
 
 function cloneSettings(value: Settings): Settings {
@@ -120,6 +132,8 @@ function cloneSettings(value: Settings): Settings {
     forensics_vision_base_url: value.forensics_vision_base_url,
     forensics_vision_model: value.forensics_vision_model,
     cert_installed: value.cert_installed,
+    cache_dir: value.cache_dir,
+    cache_dir_prompted: value.cache_dir_prompted,
   };
 }
 
@@ -189,6 +203,9 @@ function validateSettings(input: Settings): Settings {
       : false;
   const forensicsVisionBaseUrl = (input.forensics_vision_base_url ?? '').trim();
   const forensicsVisionModel = (input.forensics_vision_model ?? '').trim();
+  const cacheDir = (input.cache_dir ?? '').trim();
+  const cacheDirPrompted =
+    Boolean(input.cache_dir_prompted) || cacheDir.length > 0;
   if (models.length === 0) {
     return {
       base_url: baseUrl,
@@ -204,6 +221,8 @@ function validateSettings(input: Settings): Settings {
       forensics_vision_base_url: forensicsVisionBaseUrl,
       forensics_vision_model: forensicsVisionModel,
       cert_installed: certInstalled,
+      cache_dir: cacheDir,
+      cache_dir_prompted: cacheDirPrompted,
     };
   }
   const requested = input.selected_model.trim();
@@ -236,6 +255,8 @@ function validateSettings(input: Settings): Settings {
     forensics_vision_base_url: forensicsVisionBaseUrl,
     forensics_vision_model: forensicsVisionModel,
     cert_installed: certInstalled,
+    cache_dir: cacheDir,
+    cache_dir_prompted: cacheDirPrompted,
   };
 }
 
@@ -272,79 +293,252 @@ function log(message: string): void {
 
 function runReviewSequence(): void {
   const model = settings.selected_model;
-  const steps: Array<[number, () => void]> = [
-    [0, () => {
-      log('启动 CLI：类型=review PID=4242 程序=paper-review.exe（浏览器模拟）');
-      emit('run-event', { event: 'run_started', count: 1 });
-    }],
-    [350, () => {
-      log('discover: 1 篇论文待处理');
-      emit('run-event', { event: 'paper_started', paper_id: MOCK_PAPER_ID });
-    }],
-    [300, () => {
-      log('extract: 开始抽取文本 ' + MOCK_FILE);
+  const total = 3;
+  const pageSets: number[][] = [
+    [1, 2, 3, 4],
+    [5, 6, 7, 8],
+    [9, 10, 11, 12],
+  ];
+  const steps: Array<[number, () => void]> = [];
+  const push = (delay: number, action: () => void): void => {
+    steps.push([delay, action]);
+  };
+
+  push(0, () => {
+    log('启动 CLI：类型=review PID=4242 程序=paper-review.exe（浏览器模拟）');
+    emit('run-event', { event: 'run_started', count: 1 });
+  });
+  push(350, () => {
+    log('discover: 1 篇论文待处理');
+    emit('run-event', { event: 'paper_started', paper_id: MOCK_PAPER_ID });
+  });
+  push(300, () => {
+    log('extract: 开始抽取文本 ' + MOCK_FILE);
+    emit('run-event', {
+      event: 'extract_started',
+      paper_id: MOCK_PAPER_ID,
+      file: MOCK_FILE,
+    });
+  });
+  push(700, () => {
+    log('extract: 完成（local_pypdfium2，12 页）');
+    emit('run-event', {
+      event: 'extract_finished',
+      paper_id: MOCK_PAPER_ID,
+      file: MOCK_FILE,
+      backend: 'local_pypdfium2',
+      cache_hit: false,
+      pages: 12,
+    });
+  });
+  push(300, () => {
+    log('llm: 准备审查，模型 ' + model);
+    emit('run-event', { event: 'llm_started', model });
+  });
+  push(200, () => {
+    log(`llm: 切分为 ${total} 批（map-reduce）`);
+    emit('run-event', { event: 'llm_plan', mode: 'map-reduce', batches: total });
+  });
+
+  // Batch 1: cached in partial mode, normal otherwise.
+  push(200, () => {
+    log('llm: 第 1/3 批开始（' + MOCK_FILE + ' 第 1–4 页）');
+    emit('run-event', {
+      event: 'batch_started',
+      index: 1,
+      total,
+      document: MOCK_FILE,
+      pages: pageSets[0],
+      cached_hint: MOCK_PARTIAL,
+    });
+  });
+  push(800, () => {
+    if (MOCK_PARTIAL) {
+      log('llm: 第 1/3 批命中批次缓存，未重复消耗 tokens');
+    }
+    emit('run-event', {
+      event: 'batch_finished',
+      index: 1,
+      total,
+      status: MOCK_PARTIAL ? 'cached' : 'ok',
+      pages: pageSets[0],
+      issues: 1,
+    });
+  });
+
+  // Batch 2: split progress; fails in partial mode, succeeds otherwise.
+  push(150, () => {
+    log('llm: 第 2/3 批开始（' + MOCK_FILE + ' 第 5–8 页）');
+    emit('run-event', {
+      event: 'batch_started',
+      index: 2,
+      total,
+      document: MOCK_FILE,
+      pages: pageSets[1],
+      cached_hint: false,
+    });
+  });
+  push(450, () => {
+    log('llm: 第 2/3 批正在二分降批：子批 1/2');
+    emit('run-event', {
+      event: 'batch_progress',
+      index: 2,
+      total,
+      phase: 'split',
+      detail: '第 2/3 批正在二分降批：子批 1/2',
+      sub_index: 1,
+      sub_total: 2,
+    });
+  });
+  push(600, () => {
+    log('llm: 第 2/3 批正在审查子批 2/2');
+    emit('run-event', {
+      event: 'batch_progress',
+      index: 2,
+      total,
+      phase: 'sub_batch',
+      detail: '第 2/3 批正在审查子批 2/2',
+      sub_index: 2,
+      sub_total: 2,
+    });
+  });
+  if (MOCK_PARTIAL) {
+    push(500, () => {
+      log('llm: 第 2/3 批进入容错抢救：保留 0 条完整问题、丢弃 3 条残缺条目');
       emit('run-event', {
-        event: 'extract_started',
-        paper_id: MOCK_PAPER_ID,
-        file: MOCK_FILE,
+        event: 'batch_progress',
+        index: 2,
+        total,
+        phase: 'salvage',
+        detail: '第 2/3 批进入容错抢救：保留 0 条完整问题、丢弃 3 条残缺条目',
       });
-    }],
-    [700, () => {
-      log('extract: 完成（local_pypdfium2，12 页）');
+    });
+  }
+  push(600, () => {
+    if (MOCK_PARTIAL) {
+      log('llm: 第 2/3 批审查失败，继续后续批次');
       emit('run-event', {
-        event: 'extract_finished',
-        paper_id: MOCK_PAPER_ID,
-        file: MOCK_FILE,
-        backend: 'local_pypdfium2',
-        cache_hit: false,
-        pages: 12,
+        event: 'batch_finished',
+        index: 2,
+        total,
+        status: 'failed',
+        pages: pageSets[1],
+        issues: 0,
       });
-    }],
-    [300, () => {
-      log('llm: 开始审查，模型 ' + model);
+      return;
+    }
+    emit('run-event', {
+      event: 'batch_finished',
+      index: 2,
+      total,
+      status: 'ok',
+      pages: pageSets[1],
+      issues: 1,
+    });
+  });
+
+  // Batch 3.
+  push(150, () => {
+    log('llm: 第 3/3 批开始（' + MOCK_FILE + ' 第 9–12 页）');
+    emit('run-event', {
+      event: 'batch_started',
+      index: 3,
+      total,
+      document: MOCK_FILE,
+      pages: pageSets[2],
+      cached_hint: false,
+    });
+  });
+  push(700, () => {
+    emit('run-event', {
+      event: 'batch_finished',
+      index: 3,
+      total,
+      status: 'ok',
+      pages: pageSets[2],
+      issues: 1,
+    });
+  });
+
+  push(250, () => {
+    if (MOCK_PARTIAL) {
+      log('llm: 合并批次结果（成功 2/3 批，失败 1 批）');
       emit('run-event', {
-        event: 'llm_started',
-        paper_id: MOCK_PAPER_ID,
-        model,
+        event: 'merge_started',
+        total,
+        succeeded: 2,
+        failed: 1,
       });
-    }],
-    [800, () => {
-      log('llm: 完成（single，1 次调用，18234/1420 tokens）');
+      return;
+    }
+    log('llm: 合并批次结果（成功 3/3 批）');
+    emit('run-event', { event: 'merge_started', total, succeeded: 3, failed: 0 });
+  });
+  push(600, () => {
+    emit('run-event', { event: 'merge_finished', fallback: false });
+  });
+  push(200, () => {
+    if (MOCK_PARTIAL) {
+      log('llm: 完成（map-reduce，3 次调用，28120/2380 tokens）');
       emit('run-event', {
         event: 'llm_finished',
-        paper_id: MOCK_PAPER_ID,
-        mode: 'single',
-        calls: 1,
-        prompt_tokens: 18234,
-        completion_tokens: 1420,
+        mode: 'map-reduce',
+        calls: 3,
+        prompt_tokens: 28120,
+        completion_tokens: 2380,
       });
-    }],
-    [300, () => {
-      log('report: 写入 ' + MOCK_REPORT_DIR);
+      return;
+    }
+    log('llm: 完成（map-reduce，5 次调用，40123/3120 tokens）');
+    emit('run-event', {
+      event: 'llm_finished',
+      mode: 'map-reduce',
+      calls: 5,
+      prompt_tokens: 40123,
+      completion_tokens: 3120,
+    });
+  });
+  push(300, () => {
+    const dir = MOCK_PARTIAL ? MOCK_PARTIAL_REPORT_DIR : MOCK_REPORT_DIR;
+    log('report: 写入 ' + dir);
+    emit('run-event', {
+      event: 'report_written',
+      paper_id: MOCK_PAPER_ID,
+      report_dir: dir,
+    });
+  });
+
+  if (MOCK_PARTIAL) {
+    push(250, () => {
       emit('run-event', {
-        event: 'report_written',
+        event: 'paper_failed',
         paper_id: MOCK_PAPER_ID,
-        report_dir: MOCK_REPORT_DIR,
+        error:
+          '部分批次审查失败，未覆盖：第 2/3 批（sample-paper.pdf 第 5–8 页）',
+        partial: true,
+        report_dir: MOCK_PARTIAL_REPORT_DIR,
       });
-    }],
-    [200, () => {
+    });
+    push(200, () => {
+      emit('run-event', { event: 'run_finished', ok: 0, failed: 1, cancelled: false });
+      running = false;
+      emit('run-exit', { kind: 'review', code: 1, cancelled: false });
+    });
+  } else {
+    push(200, () => {
       emit('run-event', {
         event: 'paper_finished',
         paper_id: MOCK_PAPER_ID,
         status: 'ok',
       });
-    }],
-    [200, () => {
-      emit('run-event', {
-        event: 'run_finished',
-        ok: 1,
-        failed: 0,
-        cancelled: false,
-      });
+    });
+    push(200, () => {
+      emit('run-event', { event: 'run_finished', ok: 1, failed: 0, cancelled: false });
       running = false;
       emit('run-exit', { kind: 'review', code: 0, cancelled: false });
-    }],
-  ];
+    });
+  }
+
   let offset = 0;
   for (const [delay, action] of steps) {
     offset += delay;
@@ -409,7 +603,11 @@ export async function mockInvoke<T>(
         throw new Error('证书文件路径不能为空');
       }
       await delay(180);
-      settings = validateSettings(certSettings());
+      settings = validateSettings({
+        ...certSettings(),
+        cache_dir: settings.cache_dir,
+        cache_dir_prompted: settings.cache_dir_prompted,
+      });
       return cloneSettings(settings) as T;
     }
     case 'uninstall_certificate': {
@@ -443,9 +641,15 @@ export async function mockInvoke<T>(
       emit('run-exit', { kind: 'review', code: 130, cancelled: true });
       return undefined as T;
     }
-    case 'read_report_markdown':
+    case 'read_report_markdown': {
       await delay(120);
-      return SAMPLE_REPORT_MARKDOWN as T;
+      const reportDir = String(args?.reportDir ?? args?.report_dir ?? '');
+      return (
+        reportDir.includes('partial')
+          ? SAMPLE_PARTIAL_REPORT_MARKDOWN
+          : SAMPLE_REPORT_MARKDOWN
+      ) as T;
+    }
     default:
       throw new Error(`未知命令：${cmd}`);
   }
@@ -474,6 +678,9 @@ export async function mockOpen(
 ): Promise<string | null> {
   await delay(50);
   if (options.directory === true) {
+    if (options.title === '选择缓存目录') {
+      return MOCK_CACHE_DIR;
+    }
     return 'D:\\Downloads\\papers';
   }
   const wantsCert =
@@ -491,6 +698,51 @@ function delay(ms: number): Promise<void> {
     setTimeout(resolve, ms);
   });
 }
+
+const SAMPLE_PARTIAL_REPORT_MARKDOWN = `# 论文伦理审查报告
+
+> **部分审查报告（存在未覆盖页）**：第 2/3 批（sample-paper.pdf 第 5–8 页）审查失败，对应页未纳入审查与合并，结果存在遗漏风险。
+
+- **论文编号**：${MOCK_PAPER_ID}
+- **处理时间**：2026-12-30 10:00:00
+
+## 结论
+
+- **风险等级（risk_level）**：medium
+- **总体判断**：已覆盖页中存在疑似图像重复使用问题；第 5–8 页未纳入审查，需人工补充核查。
+
+## 问题清单
+
+### [major] 图 3 与图 5 存在疑似重复使用区域
+
+图 3B 与图 5A 的电泳条带形态高度相似，且图中未标注共享对照的说明。
+
+**建议**：提供原始未裁剪图像，并在图注中说明两图关系。
+
+### [minor] 参考文献 12 与 18 疑似重复引用
+
+两条参考文献作者与标题一致，仅年份不同。
+
+**建议**：核对并合并重复条目。
+
+## 审查局限
+
+- 部分批次审查失败，以下页集未纳入合并：第 2/3 批（sample-paper.pdf 第 5–8 页），结果可能遗漏相关问题。
+- 本次审查仅基于提供的 PDF 文本，无法核验原始实验数据。
+
+## 运行信息
+
+| 项目 | 数值 |
+| --- | --- |
+| 模型 | DeepSeek-V4.1-Flash-1214 |
+| 模式 | map-reduce |
+| 计划批次 | 3 |
+| 完成批次 | 2 |
+| 批次缓存命中 | 1 |
+| 失败批次 | 1 |
+
+> 本报告由自动化工具有限审查生成，最终结论需由人工复核。
+`;
 
 const SAMPLE_REPORT_MARKDOWN = `# 论文伦理审查报告
 
