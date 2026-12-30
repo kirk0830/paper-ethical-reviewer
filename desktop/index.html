@@ -574,7 +574,7 @@
                         class="input"
                         type="text"
                         inputmode="numeric"
-                        placeholder="留空 = 不传，跟随服务端默认；如 16000"
+                        placeholder="留空跟随服务端默认；如 16000"
                         autocomplete="off"
                         spellcheck="false"
                         aria-describedby="max-tokens-hint"
@@ -587,23 +587,9 @@
                       ></p>
                       <div id="max-tokens-hint" class="max-tokens-hint">
                         <p class="hint">
-                          留空 = 不传该参数，跟随服务端默认（本端点实测仅知默认输出额度下界
-                          ≥1735 tokens，精确默认值未测定）。
-                        </p>
-                        <p class="hint">
-                          经典值 4096–8192
-                          为经验参考（非本端点实测）；推理模型思考 token
-                          计入本额度，思考强度高时建议 ≥16000。
-                        </p>
-                        <p class="hint">
-                          最大值因模型而异：本端点 DeepSeek-V4.1-Flash-1214（Paratera）实测上限
-                          393216（= 384×1024）；超过后服务端返回 HTTP 200、响应体为
-                          null（无报错文本），客户端报「LLM 响应不是 JSON
-                          对象」。
-                        </p>
-                        <p class="hint">
-                          截断抢救（salvaged）实测主因是输出结构不符合严格
-                          schema，与 max_tokens 大小无必然关系。
+                          控制模型单次回复的最大 token 数（含推理思考）。留空 =
+                          跟随服务端默认；一般 4096–8192
+                          足够，思考强度高时建议调大（如 16000）；设置过大可能超出模型上限导致请求失败。
                         </p>
                       </div>
                     </div>
@@ -1377,7 +1363,7 @@
                     </li>
                     <li>
                       目录中同时直接含 PDF
-                      与子文件夹会触发「混合结构」报错，工具不会自动猜测结构（报错原文见高级模式卡）。
+                      与子文件夹会触发「混合结构」报错，工具不会自动猜测结构（报错提示见高级模式卡）。
                     </li>
                   </ul>
                 </section>
@@ -1501,7 +1487,7 @@
                     </li>
                     <li>
                       仅含 PDF 的平铺文件夹会被视为「一篇论文」；若目录中同时直接含 PDF
-                      与子文件夹，会报「混合结构」错误（原文见高级模式卡）。
+                      与子文件夹，会报「混合结构」错误（报错提示见高级模式卡）。
                     </li>
                   </ul>
                 </section>
@@ -1621,8 +1607,7 @@
                   <p class="guide-warn" role="note">
                     <span data-icon="alert" data-icon-size="14"></span>
                     <span
-                      >混合结构报错（实测原文，退出码
-                      2）：目录中同时存在 PDF
+                      >混合结构报错提示（示例）：目录中同时存在 PDF
                       与子文件夹，无法判定结构。请改用以下两种结构之一：① 正文与 SI
                       平铺放在同一目录（视为一篇论文）；②
                       根目录下每篇论文一个子文件夹（批量审查，子文件夹内平铺正文与
@@ -1657,14 +1642,14 @@
                 <hr class="guide-divider" />
                 <section class="guide-section">
                   <h3 class="guide-h3">导出与留底行为</h3>
-                  <p class="guide-p">导出落盘（实测产物示例，目录清单）：</p>
+                  <p class="guide-p">导出落盘目录示例（以下路径为示例）：</p>
                   <pre class="guide-code"><code>单文件输入 → 所选导出目录：
-  export-out\alpha-paper-ethical-review-20261230-211324.md
+  D:\Downloads\exports\alpha-paper-ethical-review-20261230-211324.md
 
 批量根目录 → 各篇论文源文件夹内：
-  batch-run\paper-1\paper-ethical-review-20261230-211405.md
-  batch-run\paper-2\paper-ethical-review-20261230-211416.md
-  batch-run\paper-3\paper-ethical-review-20261230-211422.md</code></pre>
+  D:\Downloads\batch\paper-1\paper-ethical-review-20261230-211405.md
+  D:\Downloads\batch\paper-2\paper-ethical-review-20261230-211416.md
+  D:\Downloads\batch\paper-3\paper-ethical-review-20261230-211422.md</code></pre>
                   <ul class="guide-list">
                     <li>
                       命名规则：单文件导出 <code>&lt;正文文件名&gt;-ethical-review-&lt;时间戳&gt;.md</code>；文件夹/批量就地导出
