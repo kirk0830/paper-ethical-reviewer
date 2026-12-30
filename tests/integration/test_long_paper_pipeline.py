@@ -1076,3 +1076,216 @@ def test_run_review_default_omits_max_tokens_in_request(
     assert summary.outcomes[0].status == "ok"
     assert len(bodies) == 1
     assert "max_tokens" not in bodies[0]
+
+
+def _nested_055_content() -> str:
+    """复刻 TASK-055 未设置档请求#1：issues/limitations 嵌在 verdict 内。
+
+    Returns:
+        JSON 字符串。
+    """
+    return json.dumps(
+        {
+            "verdict": {
+                "risk_level": "low",
+                "summary": "总体结论",
+                "issues": [_issue("嵌套问题")],
+                "limitations": ["嵌套局限"],
+            }
+        },
+        ensure_ascii=False,
+    )
+
+
+def _extra_key_055_content() -> str:
+    """复刻 TASK-055 未设置档请求#2：顶层多出 issues_note 额外键。
+
+    Returns:
+        JSON 字符串。
+    """
+    return json.dumps(
+        {
+            "verdict": {"risk_level": "low", "summary": "总体结论"},
+            "issues": [_issue("问题一")],
+            "limitations": ["无法运行代码复算"],
+            "issues_note": None,
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_single_nested_output_first_pass_zero_retry_pipeline(
+    tmp_path: Path,
+) -> None:
+    """单次审查嵌套输出首过上移：零重发、无抢救事件字段与抢救说明。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_pdf(1))
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _chat_response(_nested_055_content())
+
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=False),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=_make_client(handler),
+        cloud_extractors={},
+        no_cache=True,
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    assert len(bodies) == 1
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert data["verdict"]["summary"] == "总体结论"
+    assert [item["title"] for item in data["issues"]] == ["嵌套问题"]
+    assert not any("抢救" in item for item in data["limitations"])
+    assert "salvaged_batches" not in data["run"]
+    markdown = (report_dir / "report.md").read_text(encoding="utf-8")
+    assert "- 总结：总体结论" in markdown
+    assert "未完整生成" not in markdown
+    assert "结构不符合约定 schema" not in markdown
+    llm_finished = [
+        item for item in _events(stream) if item["event"] == "llm_finished"
+    ]
+    assert llm_finished[0]["calls"] == 1
+    assert "salvage_cause" not in llm_finished[0]
+
+
+def test_single_structure_salvage_event_and_report_wording(
+    tmp_path: Path,
+) -> None:
+    """顶层额外键仍入重发与抢救链，事件与报告均标结构原因。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_pdf(1))
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _chat_response(_extra_key_055_content())
+
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [pdf_path],
+        cfg=_cfg(vision_enabled=False),
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=_make_client(handler),
+        cloud_extractors={},
+        no_cache=True,
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    assert len(bodies) == 2
+    assert bodies[1]["max_tokens"] == 16000
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert [item["title"] for item in data["issues"]] == ["问题一"]
+    assert any(
+        "模型输出结构不符合约定 schema" in item and "嵌套上移" in item
+        for item in data["limitations"]
+    )
+    assert not any("未完整" in item for item in data["limitations"])
+    assert data["run"]["salvaged_batches"] == 1
+    markdown = (report_dir / "report.md").read_text(encoding="utf-8")
+    assert "模型输出结构不符合约定 schema" in markdown
+    assert "未完整生成" not in markdown
+    llm_finished = [
+        item for item in _events(stream) if item["event"] == "llm_finished"
+    ]
+    assert llm_finished[0]["salvage_cause"] == "structure"
+    assert llm_finished[0]["calls"] == 2
+
+
+def test_single_length_salvage_event_marks_length(tmp_path: Path) -> None:
+    """空正文 finish=length 后重发仍截断：事件与报告均标长度原因。"""
+    pdf_path = tmp_path / "paper.pdf"
+    _write_pdf(pdf_path, _multi_page_pdf(1))
+    truncated = (
+        '{"verdict":{"risk_level":"low","summary":"测试"},"issues":['
+        + json.dumps(_issue("问题一"), ensure_ascii=False)
+        + ',{"category":"数据","severity":"cri'
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        bodies.append(body)
+        if body.get("max_tokens") == 12000:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": ""},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "model": "test-model",
+                    "usage": {
+                        "prompt_tokens": 5,
+                        "completion_tokens": 3,
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": truncated,
+                        },
+                        "finish_reason": "length",
+                    }
+                ],
+                "model": "test-model",
+                "usage": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 3,
+                },
+            },
+        )
+
+    cfg = _cfg(vision_enabled=False)
+    cfg.llm.max_tokens = 12000
+    emitter, stream = _new_emitter()
+    summary = run_review(
+        [pdf_path],
+        cfg=cfg,
+        prompt=_PROMPT,
+        output_dir=tmp_path / "out",
+        cache_root=tmp_path / "cache",
+        llm_client=_make_client(handler),
+        cloud_extractors={},
+        no_cache=True,
+        emit=emitter,
+    )
+    assert summary.ok_count == 1
+    assert bodies[0]["max_tokens"] == 12000
+    assert bodies[1]["max_tokens"] == 16000
+    report_dir = summary.outcomes[0].report_dir
+    assert report_dir is not None
+    data = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
+    assert [item["title"] for item in data["issues"]] == ["问题一"]
+    assert any(
+        item.startswith("模型输出未完整闭合") for item in data["limitations"]
+    )
+    assert not any("结构不符合" in item for item in data["limitations"])
+    assert data["run"]["salvaged_batches"] == 1
+    markdown = (report_dir / "report.md").read_text(encoding="utf-8")
+    assert "模型输出未完整闭合" in markdown
+    assert "结构不符合约定 schema" not in markdown
+    llm_finished = [
+        item for item in _events(stream) if item["event"] == "llm_finished"
+    ]
+    assert llm_finished[0]["salvage_cause"] == "length"

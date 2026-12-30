@@ -551,6 +551,7 @@ def test_map_reduce_salvage_does_not_write_checkpoint(tmp_path: Path) -> None:
     result, meta = engine.review(_PROMPT, [_vision_doc(2)])
     assert result.verdict.summary == "合并"
     assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("length",)
     assert meta.partial is False
     statuses = {
         fields["index"]: fields["status"]
@@ -558,12 +559,20 @@ def test_map_reduce_salvage_does_not_write_checkpoint(tmp_path: Path) -> None:
         if name == "batch_finished"
     }
     assert statuses == {1: "salvaged", 2: "ok"}
+    finished = {
+        fields["index"]: fields
+        for name, fields in events
+        if name == "batch_finished"
+    }
+    assert finished[1]["salvage_cause"] == "length"
+    assert "salvage_cause" not in finished[2]
     salvage_events = [
         fields
         for name, fields in events
         if name == "batch_progress" and fields.get("phase") == "salvage"
     ]
     assert salvage_events
+    assert salvage_events[0]["salvage_cause"] == "length"
     assert "保留 2 条完整问题、丢弃 1 条" in salvage_events[0]["detail"]
     merge_user = merge_bodies[0]["messages"][1]["content"]
     assert "模型输出未完整闭合" in merge_user
@@ -606,6 +615,7 @@ def test_nested_up_shift_clean_parse_without_salvage(tmp_path: Path) -> None:
     _, meta = engine.review(_PROMPT, [_vision_doc(2)])
     assert meta.repair_retries == 0
     assert meta.salvaged_batches == 0
+    assert meta.salvage_causes == ()
     assert not any(name == "batch_progress" for name, _ in events)
     assert meta.calls == 3
     assert "模型输出未完整闭合" not in merged_limitations[0]
@@ -1437,6 +1447,7 @@ def test_budget_retry_network_error_salvages_first_content(
     assert result.verdict.summary == "合并"
     assert meta.partial is False
     assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("length",)
     statuses = [
         fields["status"] for name, fields in events if name == "batch_finished"
     ]
@@ -1453,6 +1464,7 @@ def test_budget_retry_network_error_salvages_first_content(
         for name, fields in events
         if name == "batch_progress" and fields.get("phase") == "salvage"
     ]
+    assert salvage_events[0]["salvage_cause"] == "length"
     assert "保留 2 条完整问题、丢弃 1 条" in salvage_events[0]["detail"]
     assert merge_payloads
     assert "问题一" in merge_payloads[0]
@@ -1582,7 +1594,11 @@ def test_single_budget_retry_length_exhausted_salvages_first_content() -> None:
     result, meta = engine.review(_PROMPT, [doc])
     assert meta.mode == "single"
     assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("length",)
     assert [issue.title for issue in result.issues] == ["问题一", "问题二"]
+    assert any(
+        item.startswith("模型输出未完整闭合") for item in result.limitations
+    )
     assert len(bodies) == 2
     assert bodies[1]["max_tokens"] == 16000
 
@@ -1694,3 +1710,252 @@ def test_engine_rejects_negative_max_tokens() -> None:
         ReviewEngine(_client(handler), max_tokens=-1)
     with pytest.raises(ValueError):
         ReviewEngine(_client(handler), max_tokens=True)  # type: ignore[arg-type]
+
+
+def _nested_055_content() -> str:
+    """复刻 TASK-055 未设置档请求#1：issues/limitations 嵌在 verdict 内。"""
+    return json.dumps(
+        {
+            "verdict": {
+                "risk_level": "low",
+                "summary": "总体结论",
+                "issues": [_issue("嵌套问题")],
+                "limitations": ["嵌套局限"],
+            }
+        },
+        ensure_ascii=False,
+    )
+
+
+def _extra_key_055_content() -> str:
+    """复刻 TASK-055 未设置档请求#2：顶层多出 issues_note 额外键。"""
+    return json.dumps(
+        {
+            "verdict": {"risk_level": "low", "summary": "总体结论"},
+            "issues": [_issue("问题一")],
+            "limitations": ["无法运行代码复算"],
+            "issues_note": None,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _single_doc() -> PaperDocument:
+    """构造 single 模式短纯文本文档。
+
+    Returns:
+        PaperDocument 实例。
+    """
+    return PaperDocument(
+        role="main",
+        filename="main.pdf",
+        markdown="# 标题\n<!-- page: 1 -->\n短正文。",
+    )
+
+
+def test_single_nested_output_first_pass_zero_retry() -> None:
+    """单次审查收到 TASK-055 嵌套输出首过上移成功，零重发零抢救。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(_nested_055_content())
+
+    result, meta = ReviewEngine(_client(handler)).review(
+        _PROMPT,
+        [_single_doc()],
+    )
+    assert meta.mode == "single"
+    assert len(bodies) == 1
+    assert meta.calls == 1
+    assert meta.repair_retries == 0
+    assert meta.salvaged_batches == 0
+    assert meta.salvage_causes == ()
+    assert result.verdict.risk_level == "low"
+    assert result.verdict.summary == "总体结论"
+    assert [issue.title for issue in result.issues] == ["嵌套问题"]
+    assert result.limitations == ["嵌套局限"]
+
+
+def test_single_nested_empty_limitations_up_shift_zero_retry() -> None:
+    """结论内嵌空 limitations 且顶层缺该字段时同样首过上移。"""
+    content = json.dumps(
+        {
+            "verdict": {
+                "risk_level": "low",
+                "summary": "总体结论",
+                "limitations": [],
+            },
+            "issues": [_issue("部分问题")],
+        },
+        ensure_ascii=False,
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(content)
+
+    result, meta = ReviewEngine(_client(handler)).review(
+        _PROMPT,
+        [_single_doc()],
+    )
+    assert len(bodies) == 1
+    assert meta.calls == 1
+    assert meta.repair_retries == 0
+    assert meta.salvaged_batches == 0
+    assert [issue.title for issue in result.issues] == ["部分问题"]
+    assert result.limitations == []
+
+
+def test_single_top_level_extra_key_salvages_structure_cause() -> None:
+    """顶层额外键仍入恢复链，抢救标注为 structure 且报告措辞区分。"""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(_body(request))
+        return _response(_extra_key_055_content())
+
+    result, meta = ReviewEngine(_client(handler)).review(
+        _PROMPT,
+        [_single_doc()],
+    )
+    assert len(bodies) == 2
+    assert bodies[1]["max_tokens"] == 16000
+    assert meta.calls == 2
+    assert meta.repair_retries == 1
+    assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("structure",)
+    assert [issue.title for issue in result.issues] == ["问题一"]
+    assert any(
+        "模型输出结构不符合约定 schema" in item and "嵌套上移" in item
+        for item in result.limitations
+    )
+    assert any(
+        "保留 1 条完整问题、丢弃 0 条" in item for item in result.limitations
+    )
+    assert not any("未完整" in item for item in result.limitations)
+    report = {
+        "paper": {"id": "pid"},
+        "verdict": result.verdict.model_dump(),
+        "issues": [issue.model_dump() for issue in result.issues],
+        "limitations": list(result.limitations),
+        "run": {},
+    }
+    markdown = render_markdown(report)
+    assert "模型输出结构不符合约定 schema" in markdown
+    assert "未完整生成" not in markdown
+
+
+def test_single_finish_length_empty_first_salvages_length_cause() -> None:
+    """首次空正文 finish=length 后重发仍截断 → 抢救标注 length。"""
+    truncated = (
+        '{"verdict":{"risk_level":"low","summary":"测试"},"issues":['
+        + json.dumps(_issue("问题一"), ensure_ascii=False)
+        + ',{"category":"数据","severity":"cri'
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        bodies.append(body)
+        if len(bodies) == 1:
+            return _response("", finish_reason="length")
+        return _response(truncated, finish_reason="length")
+
+    result, meta = ReviewEngine(
+        _client(handler),
+        max_tokens=12000,
+    ).review(_PROMPT, [_single_doc()])
+    assert bodies[0]["max_tokens"] == 12000
+    assert bodies[1]["max_tokens"] == 16000
+    assert meta.calls == 1
+    assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("length",)
+    assert [issue.title for issue in result.issues] == ["问题一"]
+    assert any(
+        item.startswith("模型输出未完整闭合") for item in result.limitations
+    )
+    assert not any("结构不符合" in item for item in result.limitations)
+
+
+def test_salvage_review_json_structure_cause_wording_and_summary() -> None:
+    """结构原因抢救的合成结论与局限说明按 ADR-0020 措辞区分。"""
+    content = json.dumps(
+        {
+            "verdict": {"risk_level": "bad", "summary": "x"},
+            "issues": [_issue("小问题", severity="minor")],
+            "limitations": ["现有局限"],
+            "issues_note": None,
+        },
+        ensure_ascii=False,
+    )
+    salvaged = salvage_review_json(content, cause="structure")
+    assert salvaged is not None
+    result, discarded = salvaged
+    assert discarded == 0
+    assert result.verdict.summary == (
+        "模型输出结构不符合约定 schema，以下为抢救保留的问题条目。"
+    )
+    assert result.limitations[0] == "现有局限"
+    assert any(
+        "模型输出结构不符合约定 schema" in item and "嵌套上移" in item
+        for item in result.limitations
+    )
+    assert not any("未完整" in item for item in result.limitations)
+    markdown = render_markdown(
+        {
+            "paper": {"id": "pid"},
+            "verdict": result.verdict.model_dump(),
+            "issues": [issue.model_dump() for issue in result.issues],
+            "limitations": list(result.limitations),
+            "run": {},
+        }
+    )
+    assert (
+        "- 总结：模型输出结构不符合约定 schema，以下为抢救保留的问题条目。"
+        in markdown
+    )
+    assert "未完整生成" not in markdown
+
+
+def test_map_reduce_extra_key_batch_salvage_marks_structure_cause() -> None:
+    """映射归约批次顶层额外键抢救 → 批事件标 structure，正常批不带。"""
+    events: list[tuple[str, dict[str, Any]]] = []
+    merge_payloads: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _body(request)
+        if _is_merge(body):
+            merge_payloads.append(body["messages"][1]["content"])
+            return _response(_result_json(summary="合并"))
+        if "第1页" in _user_text(body):
+            return _response(_extra_key_055_content())
+        return _response(_result_json(summary="部分二"))
+
+    engine = ReviewEngine(
+        _client(handler),
+        max_images_per_request=1,
+        on_event=lambda name, fields: events.append((name, fields)),
+    )
+    _, meta = engine.review(_PROMPT, [_vision_doc(2)])
+    assert meta.salvaged_batches == 1
+    assert meta.salvage_causes == ("structure",)
+    finished = {
+        fields["index"]: fields
+        for name, fields in events
+        if name == "batch_finished"
+    }
+    assert finished[1]["status"] == "salvaged"
+    assert finished[1]["salvage_cause"] == "structure"
+    assert "salvage_cause" not in finished[2]
+    salvage_events = [
+        fields
+        for name, fields in events
+        if name == "batch_progress" and fields.get("phase") == "salvage"
+    ]
+    assert salvage_events
+    assert salvage_events[0]["salvage_cause"] == "structure"
+    assert "结构不符合约定 schema" in salvage_events[0]["detail"]
+    assert merge_payloads
+    assert "模型输出结构不符合约定 schema" in merge_payloads[0]

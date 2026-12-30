@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from partialjson import JSONParser
 from pydantic import ValidationError
@@ -67,6 +67,19 @@ _MIN_SPLIT_TOKENS = 2048
 _MAX_SPLIT_DEPTH = 6
 _TRUNCATED_LIMITATION = "输出曾因长度限制截断，经扩大预算后结构完整闭合"
 _SALVAGE_SUMMARY = "模型输出未完整生成，以下为截断抢救保留的问题条目。"
+_SALVAGE_SUMMARY_STRUCTURE = (
+    "模型输出结构不符合约定 schema，以下为抢救保留的问题条目。"
+)
+_SALVAGE_NOTE_LENGTH = (
+    "模型输出未完整闭合，已启用容错抢救：保留 {kept} 条完整问题、"
+    "丢弃 {discarded} 条残缺/未写完条目，存在漏报风险。"
+)
+_SALVAGE_NOTE_STRUCTURE = (
+    "模型输出结构不符合约定 schema，经嵌套上移与容错抢救保留条目："
+    "保留 {kept} 条完整问题、丢弃 {discarded} 条不完整/不合法条目，"
+    "存在漏报风险。"
+)
+SalvageCause = Literal["length", "structure"]
 _ISSUE_WHITELIST = frozenset(
     {
         "category",
@@ -203,8 +216,10 @@ class ReviewMeta:
         completed_batches: 已获得可用结果的顶层批次数（含缓存命中）。
         cache_hits: 检查点命中批次数。
         cached_tokens: 缓存命中批恢复的 token 数（不计入 usage）。
-        salvaged_batches: 发生 partialjson 截断抢救的批次数（子批丢失
+        salvaged_batches: 发生 partialjson 抢救的批次数（子批丢失
             不计入，丢失页集记于 failed_batches）。
+        salvage_causes: 每次抢救的原因（``length`` 长度截断 /
+            ``structure`` 结构不符 schema），与 salvaged_batches 对应。
         failed_batches: 失败批次摘要（index/document/pages/reason）。
     """
 
@@ -223,6 +238,7 @@ class ReviewMeta:
     cache_hits: int = 0
     cached_tokens: int = 0
     salvaged_batches: int = 0
+    salvage_causes: tuple[str, ...] = ()
     failed_batches: tuple[dict[str, object], ...] = ()
 
     @property
@@ -521,15 +537,22 @@ def _salvage_risk(issues: Sequence[Issue]) -> RiskLevel:
     return "low"
 
 
-def salvage_review_json(content: str) -> tuple[ReviewResult, int] | None:
-    """用 partialjson 解析截断输出并逐条抢救合法问题。
+def salvage_review_json(
+    content: str,
+    *,
+    cause: SalvageCause = "length",
+) -> tuple[ReviewResult, int] | None:
+    """用 partialjson 解析失败输出并逐条抢救合法问题。
 
     Args:
-        content: 模型返回的原始 content（可能被截断）。
+        content: 模型返回的原始 content（截断或结构不符合 schema）。
+        cause: 抢救原因，``length``（长度截断）或 ``structure``（结构
+            不符合约定 schema）；决定合成结论与局限说明的措辞。
 
     Returns:
         元组 ``(抢救结果, 丢弃条数)``；完全无法抢救时为 None。
     """
+    structure_cause = cause == "structure"
     text = content.strip()
     if not text:
         return None
@@ -564,7 +587,11 @@ def salvage_review_json(content: str) -> tuple[ReviewResult, int] | None:
     if verdict is None:
         verdict = Verdict(
             risk_level=_salvage_risk(valid_issues),
-            summary=_SALVAGE_SUMMARY,
+            summary=(
+                _SALVAGE_SUMMARY_STRUCTURE
+                if structure_cause
+                else _SALVAGE_SUMMARY
+            ),
         )
     limitations_raw = data.get("limitations")
     if not isinstance(limitations_raw, list) and isinstance(
@@ -583,11 +610,10 @@ def salvage_review_json(content: str) -> tuple[ReviewResult, int] | None:
             if cleaned and cleaned not in seen:
                 seen.add(cleaned)
                 limitations.append(cleaned)
-    note = (
-        "模型输出未完整闭合，已启用容错抢救："
-        f"保留 {len(valid_issues)} 条完整问题、"
-        f"丢弃 {discarded} 条残缺/未写完条目，存在漏报风险。"
+    template = (
+        _SALVAGE_NOTE_STRUCTURE if structure_cause else _SALVAGE_NOTE_LENGTH
     )
+    note = template.format(kept=len(valid_issues), discarded=discarded)
     if note not in seen:
         limitations.append(note)
     try:
@@ -792,6 +818,8 @@ class _UnitOutcome:
     lost_pages: tuple[tuple[int, ...], ...] = ()
     last_content: str | None = None
     reason: str | None = None
+    last_cause: str | None = None
+    salvage_cause: str | None = None
 
 
 @dataclass
@@ -816,6 +844,7 @@ class _RunState:
     cache_hits: int = 0
     cached_tokens: int = 0
     salvaged_batches: int = 0
+    salvage_causes: list[str] = field(default_factory=list)
     failed_batches: list[dict[str, object]] = field(default_factory=list)
     merge_fallback: bool = False
 
@@ -844,6 +873,15 @@ class _RunState:
         self.cache_hits += 1
         self.cached_tokens += usage.prompt_tokens + usage.completion_tokens
         self.raw_outputs.extend(raw_outputs)
+
+    def record_salvage(self, cause: str) -> None:
+        """记录一次 partialjson 抢救及其原因。
+
+        Args:
+            cause: 抢救原因，``length`` 或 ``structure``。
+        """
+        self.salvaged_batches += 1
+        self.salvage_causes.append(cause)
 
     def to_usage(self) -> LlmUsage:
         """返回累计 token 用量。
@@ -889,6 +927,7 @@ class _RunState:
             cache_hits=self.cache_hits,
             cached_tokens=self.cached_tokens,
             salvaged_batches=self.salvaged_batches,
+            salvage_causes=tuple(self.salvage_causes),
             failed_batches=tuple(self.failed_batches),
         )
 
@@ -1490,6 +1529,18 @@ def _redact_reason(reason: str | None) -> str:
     return text[:200]
 
 
+def _salvage_cause_or_default(cause: str | None) -> SalvageCause:
+    """把可选原因规范为抢救原因取值。
+
+    Args:
+        cause: 记录到的原因（可能为 None）。
+
+    Returns:
+        ``structure``（仅当显式记录为结构原因时）或 ``length``。
+    """
+    return "structure" if cause == "structure" else "length"
+
+
 class ReviewEngine:
     """按上下文预算自动选择单次或 map-reduce 的审查编排器。"""
 
@@ -1624,6 +1675,8 @@ class ReviewEngine:
     ) -> ReviewResult:
         """执行 single 模式审查（首次 → 加大预算重发 → 抢救 → 修复重试）。
 
+        严格解析与 map-reduce 一致启用嵌套上移（issues/limitations 嵌在
+        verdict 内时无损上移）；抢救按原因（length/structure）区分标注。
         首次调用在引擎配置了 ``max_tokens`` 时显式携带，否则不传；显式
         配置时首次抛出 ``LlmLengthExhaustedError`` 视同空正文截断进入重发，
         未配置时维持客户端异常上抛的既有行为。
@@ -1656,7 +1709,7 @@ class ReviewEngine:
         first_content = ""
         if response is not None:
             state.record(response)
-            parsed = _try_clean_parse(response.content)
+            parsed = _try_clean_parse(response.content, allow_nested=True)
             if parsed is not None and response.finish_reason != "length":
                 return parsed
             truncated = response.finish_reason == "length"
@@ -1678,9 +1731,15 @@ class ReviewEngine:
                 parsed_fallback.limitations.append(_TRUNCATED_LIMITATION)
                 return parsed_fallback
             if isinstance(exc, LlmLengthExhaustedError) or first_content:
-                salvaged = salvage_review_json(first_content)
+                first_cause: SalvageCause = (
+                    "length" if truncated else "structure"
+                )
+                salvaged = salvage_review_json(
+                    first_content,
+                    cause=first_cause,
+                )
                 if salvaged is not None:
-                    state.salvaged_batches += 1
+                    state.record_salvage(first_cause)
                     return salvaged[0]
             if not isinstance(exc, LlmLengthExhaustedError) and not (
                 first_content
@@ -1693,7 +1752,7 @@ class ReviewEngine:
                 state,
             )
         state.record(second)
-        second_parsed = _try_clean_parse(second.content)
+        second_parsed = _try_clean_parse(second.content, allow_nested=True)
         if second_parsed is not None:
             if second.finish_reason == "length":
                 second_parsed.limitations.append(_TRUNCATED_LIMITATION)
@@ -1701,9 +1760,12 @@ class ReviewEngine:
         if parsed_fallback is not None:
             parsed_fallback.limitations.append(_TRUNCATED_LIMITATION)
             return parsed_fallback
-        salvaged = salvage_review_json(second.content)
+        second_cause: SalvageCause = (
+            "length" if second.finish_reason == "length" else "structure"
+        )
+        salvaged = salvage_review_json(second.content, cause=second_cause)
         if salvaged is not None:
-            state.salvaged_batches += 1
+            state.record_salvage(second_cause)
             return salvaged[0]
         return self._repair_single(
             messages,
@@ -1744,7 +1806,10 @@ class ReviewEngine:
         ]
         repair_response = self.client.chat(repair_messages)
         state.record(repair_response)
-        repair_parsed = _try_clean_parse(repair_response.content)
+        repair_parsed = _try_clean_parse(
+            repair_response.content,
+            allow_nested=True,
+        )
         if repair_parsed is not None:
             return repair_parsed
         raise ReviewParseError("修复重试后输出仍无法解析")
@@ -1993,6 +2058,7 @@ class ReviewEngine:
         index: int,
         total: int,
         reason: str | None = None,
+        cause: SalvageCause = "length",
     ) -> _UnitOutcome:
         """对失败响应执行 partialjson 逐条抢救。
 
@@ -2001,36 +2067,47 @@ class ReviewEngine:
             index: 顶层批序号。
             total: 顶层批总数。
             reason: 失败原因。
+            cause: 抢救原因，``length`` 或 ``structure``。
 
         Returns:
             抢救结果或失败结果。
         """
         if last_content:
-            salvaged = salvage_review_json(last_content)
+            salvaged = salvage_review_json(last_content, cause=cause)
             if salvaged is not None:
                 result, discarded = salvaged
+                prefix = (
+                    f"第 {index}/{total} 批输出结构不符合约定 schema，"
+                    "进入容错抢救："
+                    if cause == "structure"
+                    else f"第 {index}/{total} 批进入容错抢救："
+                )
                 self._emit(
                     "batch_progress",
                     index=index,
                     total=total,
                     phase="salvage",
                     detail=(
-                        f"第 {index}/{total} 批进入容错抢救："
+                        f"{prefix}"
                         f"保留 {len(result.issues)} 条完整问题、"
                         f"丢弃 {discarded} 条残缺条目"
                     ),
+                    salvage_cause=cause,
                 )
                 return _UnitOutcome(
                     result=result,
                     clean=False,
                     salvaged=True,
                     last_content=last_content,
+                    last_cause=cause,
+                    salvage_cause=cause,
                 )
         return _UnitOutcome(
             result=None,
             clean=False,
             last_content=last_content,
             reason=reason or "批次审查失败",
+            last_cause=cause,
         )
 
     def _split_unit(
@@ -2045,6 +2122,7 @@ class ReviewEngine:
         state: _RunState,
         last_content: str | None,
         reason: str | None,
+        last_cause: str | None = None,
     ) -> _UnitOutcome:
         """二分降批并递归执行子单元，本地确定性合并成功子结果。
 
@@ -2058,6 +2136,7 @@ class ReviewEngine:
             state: 运行状态累计器。
             last_content: 最近一次失败响应 content。
             reason: 失败原因。
+            last_cause: 最近一次失败响应的抢救原因。
 
         Returns:
             合并结果或抢救/失败结果。
@@ -2069,6 +2148,7 @@ class ReviewEngine:
                 index=index,
                 total=total,
                 reason=reason,
+                cause=_salvage_cause_or_default(last_cause),
             )
         sub_total = len(sub_chunks)
         self._emit(
@@ -2086,6 +2166,8 @@ class ReviewEngine:
         any_lost = False
         latest_content = last_content
         latest_reason = reason
+        latest_cause = last_cause
+        salvage_cause: str | None = None
         for position, sub in enumerate(sub_chunks, start=1):
             self._emit(
                 "batch_progress",
@@ -2109,6 +2191,7 @@ class ReviewEngine:
             )
             if child.last_content:
                 latest_content = child.last_content
+                latest_cause = child.last_cause
             if child.result is None:
                 any_lost = True
                 lost_pages.append(_chunk_pages(sub))
@@ -2118,6 +2201,8 @@ class ReviewEngine:
             valid_results.append(child.result)
             if child.salvaged:
                 any_salvaged = True
+                if salvage_cause is None:
+                    salvage_cause = child.salvage_cause
             if child.lost_pages:
                 any_lost = True
                 lost_pages.extend(child.lost_pages)
@@ -2131,12 +2216,15 @@ class ReviewEngine:
                 lost_pages=tuple(lost_pages),
                 last_content=latest_content,
                 reason=latest_reason,
+                last_cause=latest_cause,
+                salvage_cause=salvage_cause,
             )
         return self._salvage_unit(
             latest_content,
             index=index,
             total=total,
             reason=latest_reason,
+            cause=_salvage_cause_or_default(latest_cause),
         )
 
     def _run_unit(
@@ -2198,6 +2286,7 @@ class ReviewEngine:
                 raise
             else:
                 return _UnitOutcome(reason=str(exc))
+        last_cause: str | None = None
         if response is not None:
             state.record(response)
             parsed = _try_clean_parse(response.content, allow_nested=True)
@@ -2205,9 +2294,11 @@ class ReviewEngine:
                 return _UnitOutcome(result=parsed, clean=True)
             truncated = response.finish_reason == "length"
             last_content = response.content
+            last_cause = "length" if truncated else "structure"
         else:
             truncated = True
             last_content = ""
+            last_cause = "length"
         detail = (
             f"第 {index}/{total} 批输出截断，正在加大预算重试"
             if truncated
@@ -2243,15 +2334,22 @@ class ReviewEngine:
                     state=state,
                     last_content=last_content,
                     reason=str(exc),
+                    last_cause=last_cause,
                 )
             return self._salvage_unit(
                 last_content,
                 index=index,
                 total=total,
                 reason=str(exc),
+                cause=_salvage_cause_or_default(last_cause),
             )
         state.record(retry_response)
         last_content = retry_response.content
+        last_cause = (
+            "length"
+            if retry_response.finish_reason == "length"
+            else "structure"
+        )
         retry_parsed = _try_clean_parse(
             retry_response.content,
             allow_nested=True,
@@ -2270,6 +2368,7 @@ class ReviewEngine:
             state=state,
             last_content=last_content,
             reason=None,
+            last_cause=last_cause,
         )
 
     def _merge(
@@ -2332,7 +2431,13 @@ class ReviewEngine:
             return parse_review_json(response.content)
         except ReviewParseError as exc:
             deterministic = deterministic_merge(partials)
-            salvaged = salvage_review_json(response.content)
+            merge_cause: SalvageCause = (
+                "length" if response.finish_reason == "length" else "structure"
+            )
+            salvaged = salvage_review_json(
+                response.content,
+                cause=merge_cause,
+            )
             if salvaged is not None and len(salvaged[0].issues) >= len(
                 deterministic.issues
             ):
@@ -2485,7 +2590,9 @@ class ReviewEngine:
             state.completed_batches += 1
             partials.append(outcome.result)
             if outcome.salvaged:
-                state.salvaged_batches += 1
+                state.record_salvage(
+                    _salvage_cause_or_default(outcome.salvage_cause)
+                )
             for lost in outcome.lost_pages:
                 state.failed_batches.append(
                     {
@@ -2515,6 +2622,11 @@ class ReviewEngine:
                     raw_outputs=tuple(state.raw_outputs[raw_start:]),
                     calls=state.calls - calls_start,
                 )
+            finish_extra: dict[str, Any] = {}
+            if status == "salvaged":
+                finish_extra["salvage_cause"] = _salvage_cause_or_default(
+                    outcome.salvage_cause
+                )
             self._emit(
                 "batch_finished",
                 index=scope.index,
@@ -2522,6 +2634,7 @@ class ReviewEngine:
                 status=status,
                 pages=list(scope.pages),
                 issues=len(outcome.result.issues),
+                **finish_extra,
             )
         partial = bool(state.failed_batches)
         if not partials:

@@ -80,6 +80,7 @@
   - 按文档/章节标题切块（超长章节定长切分、带少量重叠）→ 每块同提示词审查得部分问题 → 一次 LLM 合并（只去重合并、禁止新增问题）；合并解析失败则确定性并集兜底。
   - `report.json` 的 `run.mode` 记录 `single` / `map-reduce`。
 - 结构化输出：先尝试 `response_format={"type":"json_object"}`，网关拒绝该参数则去掉后重试；解析器剥离代码块围栏并提取首个 JSON 对象。截断与不完整 JSON 恢复链（ADR-0016）：加大预算重发（不带坏输出，`max_tokens=16000`）→ 降批二分（至单页/最小文本块，子批结果本地确定性合并）→ `partialjson` 逐条抢救（抢救结果 limitations 明示丢弃条数与漏报风险，且不写批次检查点）。仍失败则将原文存入 `llm_raw.txt`。
+- 解析严格性与嵌套上移（ADR-0020）：single 与 map-reduce 均启用嵌套上移（`issues`/`limitations` 嵌在 `verdict` 内且顶层缺失时无损上移，复用同一 `_normalize_nested_batch_result`），上移成功视同干净结果、不重发不抢救；顶层额外键仍按 `extra=forbid` 判失败并走重发/抢救。抢救标注按原因区分 `length`（长度截断）与 `structure`（结构不符合约定 schema）：report.md 总结行与 report.json limitations 文本按原因措辞（见 §6），事件 additive 携带 `salvage_cause`（见 §8）。恢复链顺序、重发预算 16000 与批次检查点 key 构成不变。
 - 批次容错与部分交付（ADR-0016）：单批失败不中断后续批次；≥1 个批次有结果时生成 `report.json`/`report.md`/`llm_raw.txt`，`limitations` 与 `run.partial`/`failed_batches` 标出未覆盖页集，该篇仍记 `failed`（退出码 1，先发 `report_written` 再发 `paper_failed(partial=true)`）；全部批次失败才不出报告但落盘 `llm_raw.txt`。`merge` 网络失败或过大回退确定性合并。400 须含图像关键词且无上下文超长词才判拒图。
 - 批次检查点（ADR-0016）：干净顶层批结果原子写入 `<cache_root>/review_batches/<key>.json`（key 含 PDF sha256、页集、图像/模型/effort/提示/批次上下文哈希，不含密钥）；成功后保留，超 200MB 按 mtime LRU 清理；`--no-cache` 不读不写。命中不计入当次 `usage`，另计 `cache_hits`/`cached_tokens`。
 - 重试：网络/5xx/429 指数退避，最多 `max_retries` 次；超时 `timeout_s`。
@@ -110,6 +111,7 @@
 - `evidence_grade`（证据强度）：A=已直接复核的客观矛盾；B=较强异常证据待核实；C=可疑但多种解释；D=经核查可合理解释。
 - `limitations`：因材料/工具限制未能执行的检查（如无源数据无法复算、无图像像素无法取证、无联网无法检索 PubPeer/撤稿记录），由模型如实填写。
 - `report.md`：由 `report.json` 渲染（结论 → 按严重度排序的问题及证据等级/证据/建议 → 审查局限与未完成检查 → 运行元信息）。
+- 抢救措辞区分（ADR-0020）：`report.md` 的 `- 总结：...` 行（由 `verdict.summary` 渲染）与 `report.json` 的 `limitations` 按抢救原因区分：长度截断抢救保留「模型输出未完整生成/未完整闭合」类表述；结构抢救使用「模型输出结构不符合约定 schema，经嵌套上移与容错抢救保留条目」类表述，不得再统称未完整生成。
 - `llm_raw.txt`：模型原始返回。
 - 报告导出（ADR-0017 §4/§6，CLI 选项见 §8）：`--export-in-place`（仅目录输入）把每篇 `report.md` 副本写入其源文件夹，文件名 `paper-ethical-review-<YYYYMMDD-HHMMSS>.md`；`--export-dir DIR`（仅单文件输入）写入 DIR，文件名 `<安全化正文stem>-ethical-review-<YYYYMMDD-HHMMSS>.md`。时间戳为报告生成时刻本地时间；同名冲突追加 `-2`、`-3` 后缀；stem 安全化沿用 discover 的 `_sanitize_name`。仅导出 `report.md`，partial 报告同样导出；全批失败（无 `report.md`）不导出、不发事件。导出写入失败（只读、无权限、路径失效等）不影响留底，发 `export_fallback`，该篇仍记成功且不中断后续篇。
 
@@ -172,6 +174,7 @@ paper-review --version / --help
 - 事件：`run_started` / `paper_started`(paper_id, source_name, source_dir, files) / `extract_started` / `extract_finished`(backend, cache_hit, pages) / `llm_started`(mode, attempt) / `llm_finished`(usage) / `report_written` / `report_exported`(paper_id, path) / `export_fallback`(paper_id, reason) / `paper_finished`(status) / `paper_failed`(error) / `run_finished`(ok, failed)。
 - 导出事件（ADR-0017 §6）在 `report_written` 之后发：导出副本写入成功发 `report_exported`（`path` 为导出文件绝对路径），失败回退发 `export_fallback`。`paper_started` 的 `source_dir` 为每篇源目录绝对路径、`source_name` 为来源名（文件夹名或正文 stem）。
 - 批次进度事件（ADR-0016）：`llm_plan`(mode, batches) / `batch_started`(index,total,document,pages) / `batch_progress`(index,total,phase,detail,...) / `batch_finished`(index,total,status,pages,issues，status∈ok|cached|salvaged|failed) / `merge_started` / `merge_finished`。`paper_failed` 在部分交付时带 `partial=true` 与 `report_dir`，且位于 `report_written` 之后。
+- 抢救原因事件字段（ADR-0020，additive）：`batch_finished`（status=`salvaged`）与 `batch_progress`（phase=`salvage`）携带 `salvage_cause`（`length`|`structure`）；single 模式发生抢救时 `llm_finished` 附带 `salvage_cause`。既有字段语义不变。
 - stdout 强制 UTF-8（Windows 控制台默认 GBK 需处理）。
 - 取消：stdin 写入 `{"cmd":"cancel"}`；壳侧兜底 `taskkill /PID <pid> /T /F`（PyInstaller onedir 可能有子进程）。
 - 退出码：0 全部成功；1 存在篇失败；2 参数/配置错误（含 `--export-dir` / `--export-in-place` 同传或与输入类型不匹配）；130 用户取消。
@@ -206,6 +209,8 @@ E:\paper-ethical-reviewer\
 - **批量汇总表与固定高度独立滚动（ADR-0017 §7，TASK-050 / TASK-050-fix）**：批量审查（`run_started.count > 1`）时右列顶部渲染四列汇总表（文件夹名称 / 审查状态 / 显示报告 / 打开文件夹）：状态列文案镜像状态行并随事件实时刷新，固定列宽、状态单元格内横向溢出滚动；「显示报告」在该篇 `report_written` 后启用，点击调用 `read_report_markdown` 切换该篇报告（批量时 `report_written` 不自动覆盖报告区，默认提示「点击表格中的『显示报告』查看对应报告」）；「打开文件夹」调用 `open_folder` 打开该篇 `source_dir`。批量时进度带标题显示当前篇名（`paper_started` 驱动），定位为单篇进度，全局批次结果仍由状态行承担；单篇模式行为不变。高度稳定：`#panel-report` 改 flex 纵向布局且自身不滚动，表格容器 `#batch-table-wrap` 为 `flex:none`、`max-height:14rem`、`overflow-y:auto` 独立纵向滚动（表头在容器内 sticky），报告浏览区（`#report-empty` / `#report-batch-empty` / `#report-view` 包于 `#report-scroll`）占右列剩余高度、`flex:1; min-height:0; overflow-y:auto` 独立纵向滚动，二者互不影响；行数或报告长度变化不引起右列以外板块位移。
 - **长论文稳定性配套（ADR-0016）**：① 进度带 map-reduce 时动态渲染为 `文本抽取 → 审查（1/n）…审查（n/n） → 合并 → 报告生成`（`llm_plan` 触发替换；`batch_progress` 阶段二分/重试只改状态行不增删节点；某批 `failed` 显示 error 节点但后续批次继续；单行固定高度横向滚动并平滑跟随当前批）；`report_written` 后遇 `paper_failed(partial=true)` 保留已加载报告与已完成节点，状态行提示部分完成且运行记失败。② `Settings` 增 `cache_dir`（默认空）与 `cache_dir_prompted`（新建默认 false 弹首次选目录框，老用户升级旧 settings.dat 缺省置 true 不打扰）；Rust spawn 时非空注入 `PAPER_REVIEW_CACHE`；首次启动弹窗用已有 `@tauri-apps/plugin-dialog` 浏览目录，设置页亦提供缓存目录编辑；导入 `.cert` 不清空用户 `cache_dir`。③ `tauri.conf.json` `bundle.windows.nsis` 设 `languages=["SimpChinese"]`、`displayLanguageSelector=false`（安装/卸载纯简体中文、不弹语言框），不改 `productName`。④ 版本号升至 `0.1.1`，验收通过后推 tag `v0.1.1` 触发 GitHub Release。⑤ 真实测试在用户已关闭系统环境变量前提下，一律走 `--cert` 或桌面导入证书（`dist/handoff/paper-ethical-reviewer.cert`），严禁重读系统密钥，总真实运行 3–5 次。
 - **设置选项卡、max_tokens 设置与组间分割线（ADR-0018 / ADR-0019，TASK-052 / TASK-056）**：设置模态改为左侧四选项卡（通用设置 / 主模型配置 / OCR模型配置 / 高级审查），选项卡内不同设置组之间以全宽分割线分隔；主模型配置新增「输出额度」组，含「max_tokens（最大token输出量）」textbox 与旁边帮助信息。`Settings` 增 `max_tokens`（默认 `""`，旧 settings.dat 缺键按 `""` 迁移或旧版迁移），校验空或正整数，空不注入、非空经 `PAPER_REVIEW_LLM_MAX_TOKENS` 注入 CLI，非法输入给字段错误；mock 桥同步字段。帮助信息按 TASK-055 实测口径：经典值 4096–8192 仅为经验参考（非端点实测），推理模型思考 token 计入本额度；本端点 DeepSeek-V4.1-Flash-1214（Paratera）实测上限 393216，超出后服务端返回 HTTP 200、响应体 `null`（无报错文本），客户端报「LLM 响应不是 JSON 对象」；留空跟随服务端默认（实测仅知下界 ≥1735 tokens）；不得断言短样本截断抢救由 max_tokens 默认值导致（实测主因是输出结构不符合严格 schema）。导出提示文案统一为「仅导出审查报告到指定目录；report.json / llm_raw.txt 只留底不导出。」
+
+- **使用向导（ADR-0018 §3，TASK-054）**：顶栏按钮顺序为 [夜晚模式] [使用向导] [关于] [设置]；「使用向导」弹出三横向选项卡图文模态「简单模式（仅正文PDF）」「经典模式（正文PDF+SI）」「高级模式（批量审查）」。模态固定高度、选项卡下方内容区独立纵向滚动（切卡重置滚动位置）；每卡含适用场景与术语定义（SI=补充材料）、输入结构要求（平铺文件夹=一篇、仅含子文件夹的根目录=批量、混合结构报错指引原文）、操作步骤、导出与留底行为说明（仅导出审查报告副本、report.json / llm_raw.txt 只留底、三件套自动留底于留底目录、文件夹/批量输入锁定导出目录并就地写入），高级模式另含批量汇总表用法与导出落盘目录清单；配 3–5 张截图（`desktop/src/assets/guide/`，由 TASK-053 演示数据采集并经 Vite import 入库，懒加载），界面固定注明「截图为演示数据」。
 
 ## 11. 待续项
 

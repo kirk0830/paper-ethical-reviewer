@@ -315,35 +315,30 @@ def test_parse_review_json_rejects_nested_issues_limitations() -> None:
         parse_review_json(nested)
 
 
-def test_single_nested_payload_repairs_and_preserves_fields() -> None:
-    """首次返回嵌套 JSON 触发修复重试，最终完整保留字段。"""
+def test_single_nested_payload_up_shifts_without_retry() -> None:
+    """单次审查首次返回嵌套 JSON 无损上移，零重发零抢救并保留字段。"""
     nested = _nested_result_json(
         issues=[_issue("嵌套问题")],
         limitations=["无法运行代码复算"],
     )
-    valid = _result_json(
-        risk="medium",
-        summary="修复后结论",
-        issues=[_issue("问题一")],
-        limitations=["无法运行代码复算", "无 Excel 源数据"],
-    )
-    contents = [nested, valid]
     bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         bodies.append(_body(request))
-        return _response(contents.pop(0))
+        return _response(nested)
 
     engine = _make_engine(handler)
     result, meta = engine.review(_PROMPT, [_small_doc()])
     assert meta.mode == "single"
-    assert meta.repair_retries == 1
-    assert meta.calls == 2
-    assert len(bodies) == 2
-    assert result.verdict.risk_level == "medium"
-    assert result.verdict.summary == "修复后结论"
-    assert [issue.title for issue in result.issues] == ["问题一"]
-    assert result.limitations == ["无法运行代码复算", "无 Excel 源数据"]
+    assert meta.repair_retries == 0
+    assert meta.calls == 1
+    assert meta.salvaged_batches == 0
+    assert meta.salvage_causes == ()
+    assert len(bodies) == 1
+    assert result.verdict.risk_level == "low"
+    assert result.verdict.summary == "总体结论"
+    assert [issue.title for issue in result.issues] == ["嵌套问题"]
+    assert result.limitations == ["无法运行代码复算"]
 
 
 def test_single_repair_still_fails_raises() -> None:

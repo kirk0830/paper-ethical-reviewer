@@ -972,14 +972,15 @@ def review_paper(
         review_result.limitations.append(fallback_limitation)
     duration_s = time.perf_counter() - started
     _check_cancel(cancel_event)
-    _emit(
-        emit,
-        "llm_finished",
-        mode=meta.mode,
-        calls=meta.calls,
-        prompt_tokens=meta.usage.prompt_tokens,
-        completion_tokens=meta.usage.completion_tokens,
-    )
+    llm_finished_fields: dict[str, Any] = {
+        "mode": meta.mode,
+        "calls": meta.calls,
+        "prompt_tokens": meta.usage.prompt_tokens,
+        "completion_tokens": meta.usage.completion_tokens,
+    }
+    if meta.mode == "single" and meta.salvage_causes:
+        llm_finished_fields["salvage_cause"] = meta.salvage_causes[0]
+    _emit(emit, "llm_finished", **llm_finished_fields)
     run_meta: dict[str, Any] = {
         "model": cfg.llm.model,
         "reasoning_effort": cfg.llm.reasoning_effort,
