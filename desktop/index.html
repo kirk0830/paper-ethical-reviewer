@@ -72,6 +72,42 @@
             <p id="path-hint" class="hint">
               平铺文件夹视为一篇论文；含子文件夹时每个子目录为一篇（批处理）。
             </p>
+            <div class="field">
+              <span class="field-label">报告导出</span>
+              <label class="chip-check">
+                <input
+                  id="export-enabled-input"
+                  type="checkbox"
+                  class="chip-check__input"
+                />
+                <span class="chip-check__check"
+                  ><span data-icon="check" data-icon-size="10"></span
+                ></span>
+                <span>审查完成后导出 report.md</span>
+              </label>
+            </div>
+            <div id="export-controls" class="field" hidden>
+              <div class="path-input-row">
+                <input
+                  id="export-dir-input"
+                  class="input"
+                  type="text"
+                  placeholder="设置导出目录"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  id="export-dir-browse-btn"
+                  type="button"
+                  class="btn btn--secondary"
+                >
+                  浏览…
+                </button>
+              </div>
+              <p id="export-hint" class="hint">
+                仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。
+              </p>
+            </div>
             <p class="hint input-note">
               注意：主审查当前版本（v0.1.1）仅支持 PDF 文件，SI 若为 Microsoft Word 文档等格式请先手动转为 PDF 再使用。可选数值取证（默认关闭）可直接读取 xlsx/csv/txt 补充材料数据文件，无需转换。
             </p>
@@ -569,6 +605,39 @@
                   盘）用户目录，建议选择 D 盘/E
                   盘等数据盘中的文件夹，避免占用 C
                   盘空间。保存后对后续运行生效。
+                </p>
+              </div>
+            </section>
+
+            <section class="form-section" aria-labelledby="retention-section-label">
+              <div class="section-head">
+                <h3 id="retention-section-label" class="section-label">
+                  报告留底目录
+                </h3>
+                <span class="section-note">所有报告均自动留底</span>
+              </div>
+              <div class="field">
+                <span class="field-label">留底目录</span>
+                <div class="path-input-row">
+                  <input
+                    id="retention-dir-input"
+                    class="input"
+                    type="text"
+                    placeholder="%APPDATA%\paper-ethical-reviewer\reports"
+                    readonly
+                    aria-label="报告留底目录"
+                  />
+                  <button
+                    id="retention-open-btn"
+                    type="button"
+                    class="btn btn--secondary"
+                  >
+                    打开文件夹
+                  </button>
+                </div>
+                <p class="hint">
+                  所有审查报告均自动留底于此（report.md / report.json /
+                  llm_raw.txt），需要时自取。
                 </p>
               </div>
             </section>

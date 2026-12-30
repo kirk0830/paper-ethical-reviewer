@@ -111,6 +111,62 @@ pub fn review_args(path: &Path, reports_dir: &Path) -> Vec<OsString> {
     ]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    File,
+    Dir,
+    Missing,
+}
+
+impl InputKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InputKind::File => "file",
+            InputKind::Dir => "dir",
+            InputKind::Missing => "missing",
+        }
+    }
+}
+
+pub fn input_kind(path: &Path) -> InputKind {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => InputKind::Dir,
+        Ok(_) => InputKind::File,
+        Err(_) => InputKind::Missing,
+    }
+}
+
+pub fn path_kind_str(path: &Path) -> &'static str {
+    input_kind(path).as_str()
+}
+
+pub fn export_args(kind: InputKind, settings: &Settings) -> Vec<OsString> {
+    if !settings.export_enabled {
+        return Vec::new();
+    }
+    match kind {
+        InputKind::Dir => vec![OsString::from("--export-in-place")],
+        InputKind::File | InputKind::Missing => {
+            let dir = settings.export_dir.trim();
+            if dir.is_empty() {
+                Vec::new()
+            } else {
+                vec![OsString::from("--export-dir"), OsString::from(dir)]
+            }
+        }
+    }
+}
+
+pub fn review_args_with_export(
+    path: &Path,
+    reports_dir: &Path,
+    settings: &Settings,
+) -> Vec<OsString> {
+    let mut args = review_args(path, reports_dir);
+    args.extend(export_args(input_kind(path), settings));
+    args
+}
+
 fn push_non_empty(vars: &mut Vec<(String, String)>, name: &str, value: &str) {
     if !value.trim().is_empty() {
         vars.push((name.to_string(), value.to_string()));
@@ -221,7 +277,7 @@ pub fn build_review_command(
     reports_dir: &Path,
     settings: &Settings,
 ) -> Command {
-    build_command(cli, &review_args(path, reports_dir), settings)
+    build_command(cli, &review_args_with_export(path, reports_dir, settings), settings)
 }
 
 pub fn parse_stdout_line(line: &str) -> Option<Value> {
@@ -700,6 +756,75 @@ mod tests {
         assert!(markdown.contains("Hello ethical review smoke test."));
         let mut file = std::fs::File::create(dir.join("status.txt")).expect("create status file");
         writeln!(file, "{:?}", output.status.code()).expect("write status file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_args_cover_disabled_file_dir_and_empty_dir() {
+        let disabled = Settings {
+            export_dir: r"E:\exports".to_string(),
+            ..Settings::default()
+        };
+        assert!(export_args(InputKind::File, &disabled).is_empty());
+        assert!(export_args(InputKind::Dir, &disabled).is_empty());
+
+        let enabled = Settings {
+            export_enabled: true,
+            export_dir: r"  E:\exports  ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            export_args(InputKind::File, &enabled),
+            vec![OsString::from("--export-dir"), OsString::from(r"E:\exports")]
+        );
+        assert_eq!(
+            export_args(InputKind::Dir, &enabled),
+            vec![OsString::from("--export-in-place")]
+        );
+
+        let empty_dir = Settings {
+            export_enabled: true,
+            export_dir: "   ".to_string(),
+            ..Settings::default()
+        };
+        assert!(export_args(InputKind::File, &empty_dir).is_empty());
+        assert_eq!(
+            export_args(InputKind::Dir, &empty_dir),
+            vec![OsString::from("--export-in-place")]
+        );
+    }
+
+    #[test]
+    fn review_args_with_export_detects_input_kind() {
+        let dir = temp_dir("export-kind");
+        let file = dir.join("paper.pdf");
+        std::fs::write(&file, b"%PDF-1.4").expect("write pdf");
+        let reports = dir.join("reports");
+        let settings = Settings {
+            export_enabled: true,
+            export_dir: r"E:\exports".to_string(),
+            ..Settings::default()
+        };
+
+        let file_args = review_args_with_export(&file, &reports, &settings);
+        assert_eq!(file_args.len(), 8);
+        assert_eq!(file_args[6], OsString::from("--export-dir"));
+        assert_eq!(file_args[7], OsString::from(r"E:\exports"));
+
+        let dir_args = review_args_with_export(&dir, &reports, &settings);
+        assert_eq!(dir_args.len(), 7);
+        assert_eq!(dir_args[6], OsString::from("--export-in-place"));
+
+        let missing_args = review_args_with_export(&dir.join("missing"), &reports, &settings);
+        assert_eq!(missing_args.len(), 8);
+        assert_eq!(missing_args[7], OsString::from(r"E:\exports"));
+
+        let disabled = Settings::default();
+        assert_eq!(review_args_with_export(&file, &reports, &disabled).len(), 6);
+
+        assert_eq!(path_kind_str(&file), "file");
+        assert_eq!(path_kind_str(&dir), "dir");
+        assert_eq!(path_kind_str(&dir.join("missing")), "missing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

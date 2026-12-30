@@ -38,6 +38,8 @@ export interface Settings {
   cert_installed: boolean;
   cache_dir: string;
   cache_dir_prompted: boolean;
+  export_enabled: boolean;
+  export_dir: string;
 }
 
 export interface RunEventPayload {

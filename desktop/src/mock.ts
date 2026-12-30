@@ -26,10 +26,14 @@ const MOCK_PARTIAL_REPORT_DIR =
 const MOCK_FILE = 'sample-paper.pdf';
 const MOCK_CERT_FILE = 'D:\\Downloads\\paper-review-config.cert';
 const MOCK_CACHE_DIR = 'D:\\paper-review-cache';
+const MOCK_REPORTS_DIR =
+  'C:\\Users\\demo\\AppData\\Roaming\\paper-ethical-reviewer\\reports';
+const MOCK_EXPORT_DIR = 'D:\\Downloads\\exports';
 
 const URL_PARAMS = new URLSearchParams(window.location.search);
 const MOCK_PARTIAL = URL_PARAMS.get('mockPartial') === '1';
 const MOCK_FIRST_CACHE = URL_PARAMS.get('firstCache') === '1';
+const MOCK_EXPORT_MODE = URL_PARAMS.get('mockExport') ?? '';
 
 function defaultOcr(): OcrConfig {
   return {
@@ -74,6 +78,8 @@ function certSettings(): Settings {
     cert_installed: true,
     cache_dir: '',
     cache_dir_prompted: true,
+    export_enabled: false,
+    export_dir: '',
   };
 }
 
@@ -101,7 +107,11 @@ let settings: Settings = {
   cache_dir: '',
   // Default preview skips the first-launch dialog; `?firstCache=1` shows it.
   cache_dir_prompted: !MOCK_FIRST_CACHE,
+  export_enabled: false,
+  export_dir: '',
 };
+
+let mockInputPath = '';
 
 function cloneSettings(value: Settings): Settings {
   return {
@@ -134,6 +144,8 @@ function cloneSettings(value: Settings): Settings {
     cert_installed: value.cert_installed,
     cache_dir: value.cache_dir,
     cache_dir_prompted: value.cache_dir_prompted,
+    export_enabled: value.export_enabled,
+    export_dir: value.export_dir,
   };
 }
 
@@ -206,6 +218,8 @@ function validateSettings(input: Settings): Settings {
   const cacheDir = (input.cache_dir ?? '').trim();
   const cacheDirPrompted =
     Boolean(input.cache_dir_prompted) || cacheDir.length > 0;
+  const exportEnabled = Boolean(input.export_enabled);
+  const exportDir = (input.export_dir ?? '').trim();
   if (models.length === 0) {
     return {
       base_url: baseUrl,
@@ -223,6 +237,8 @@ function validateSettings(input: Settings): Settings {
       cert_installed: certInstalled,
       cache_dir: cacheDir,
       cache_dir_prompted: cacheDirPrompted,
+      export_enabled: exportEnabled,
+      export_dir: exportDir,
     };
   }
   const requested = input.selected_model.trim();
@@ -257,6 +273,8 @@ function validateSettings(input: Settings): Settings {
     cert_installed: certInstalled,
     cache_dir: cacheDir,
     cache_dir_prompted: cacheDirPrompted,
+    export_enabled: exportEnabled,
+    export_dir: exportDir,
   };
 }
 
@@ -508,6 +526,38 @@ function runReviewSequence(): void {
     });
   });
 
+  const exportFallback = MOCK_EXPORT_MODE === 'fallback';
+  const shouldExport =
+    settings.export_enabled ||
+    exportFallback ||
+    MOCK_EXPORT_MODE === 'ok';
+  if (shouldExport) {
+    push(200, () => {
+      if (exportFallback) {
+        const reason =
+          "PermissionError: [Errno 13] Permission denied: 'D:\\Downloads\\papers\\paper-ethical-review-20261230-101500.md'";
+        log('export: 写入失败，已回退留底（' + reason + '）');
+        emit('run-event', {
+          event: 'export_fallback',
+          paper_id: MOCK_PAPER_ID,
+          reason,
+        });
+        return;
+      }
+      const isFileInput = mockInputPath.toLowerCase().endsWith('.pdf');
+      const exportPath = isFileInput
+        ? MOCK_EXPORT_DIR +
+          '\\sample-paper-ethical-review-20261230-101500.md'
+        : 'D:\\Downloads\\papers\\paper-ethical-review-20261230-101500.md';
+      log('export: 已导出 ' + exportPath);
+      emit('run-event', {
+        event: 'report_exported',
+        paper_id: MOCK_PAPER_ID,
+        path: exportPath,
+      });
+    });
+  }
+
   if (MOCK_PARTIAL) {
     push(250, () => {
       emit('run-event', {
@@ -607,8 +657,40 @@ export async function mockInvoke<T>(
         ...certSettings(),
         cache_dir: settings.cache_dir,
         cache_dir_prompted: settings.cache_dir_prompted,
+        export_enabled: settings.export_enabled,
+        export_dir: settings.export_dir,
       });
       return cloneSettings(settings) as T;
+    }
+    case 'get_reports_dir':
+      return MOCK_REPORTS_DIR as T;
+    case 'path_kind': {
+      const value = String(args?.path ?? '').trim();
+      const lower = value.toLowerCase();
+      if (
+        lower.length === 0 ||
+        lower.includes('missing') ||
+        lower.includes('不存在')
+      ) {
+        return 'missing' as T;
+      }
+      return (lower.endsWith('.pdf') ? 'file' : 'dir') as T;
+    }
+    case 'open_folder': {
+      const value = String(args?.path ?? '').trim();
+      const lower = value.toLowerCase();
+      if (
+        lower.length === 0 ||
+        lower.includes('missing') ||
+        lower.includes('不存在')
+      ) {
+        throw new Error(`路径不存在：${value}`);
+      }
+      if (lower.endsWith('.pdf')) {
+        throw new Error(`不是文件夹：${value}`);
+      }
+      log(`[模拟] 已用系统文件管理器打开：${value}`);
+      return undefined as T;
     }
     case 'uninstall_certificate': {
       await delay(150);
@@ -622,6 +704,7 @@ export async function mockInvoke<T>(
       }
       running = true;
       cancelled = false;
+      mockInputPath = String(args?.path ?? '');
       if (cmd === 'start_review') {
         runReviewSequence();
       } else {
@@ -680,6 +763,9 @@ export async function mockOpen(
   if (options.directory === true) {
     if (options.title === '选择缓存目录') {
       return MOCK_CACHE_DIR;
+    }
+    if (options.title === '选择导出目录') {
+      return MOCK_EXPORT_DIR;
     }
     return 'D:\\Downloads\\papers';
   }

@@ -138,6 +138,10 @@ pub struct Settings {
     pub cache_dir: String,
     #[serde(default = "default_cache_dir_prompted")]
     pub cache_dir_prompted: bool,
+    #[serde(default)]
+    pub export_enabled: bool,
+    #[serde(default)]
+    pub export_dir: String,
 }
 
 impl Default for Settings {
@@ -158,6 +162,8 @@ impl Default for Settings {
             cert_installed: false,
             cache_dir: String::new(),
             cache_dir_prompted: false,
+            export_enabled: false,
+            export_dir: String::new(),
         }
     }
 }
@@ -272,6 +278,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
     let cert_installed = settings.cert_installed;
     let cache_dir = settings.cache_dir.trim().to_string();
     let cache_dir_prompted = settings.cache_dir_prompted || !cache_dir.is_empty();
+    let export_enabled = settings.export_enabled;
+    let export_dir = settings.export_dir.trim().to_string();
 
     let mut models: Vec<ModelEntry> = Vec::new();
     for entry in &settings.models {
@@ -343,6 +351,8 @@ pub fn validate_and_normalize(settings: Settings) -> Result<Settings, String> {
         cert_installed,
         cache_dir,
         cache_dir_prompted,
+        export_enabled,
+        export_dir,
     })
 }
 
@@ -374,6 +384,8 @@ fn migrate_legacy(legacy: LegacySettings) -> Settings {
         cert_installed: false,
         cache_dir: String::new(),
         cache_dir_prompted: true,
+        export_enabled: false,
+        export_dir: String::new(),
     }
 }
 
@@ -491,6 +503,8 @@ pub fn load_settings_from(path: &Path) -> Result<Settings, String> {
         if !has_cache_key {
             settings.cache_dir_prompted = true;
         }
+        // Old settings.dat files predate export fields: serde defaults give
+        // export_enabled=false / export_dir="".
         return validate_and_normalize(settings);
     }
     if let Ok(legacy) = serde_json::from_str::<LegacySettings>(&text) {
@@ -629,6 +643,8 @@ mod tests {
         assert!(!defaults.cert_installed);
         assert_eq!(defaults.cache_dir, "");
         assert!(!defaults.cache_dir_prompted);
+        assert!(!defaults.export_enabled);
+        assert_eq!(defaults.export_dir, "");
     }
 
     #[test]
@@ -666,6 +682,8 @@ mod tests {
             cert_installed: true,
             cache_dir: r"E:\cache-test".to_string(),
             cache_dir_prompted: true,
+            export_enabled: true,
+            export_dir: r"E:\exports".to_string(),
         };
         let saved = save_settings_to(&path, &settings).expect("save settings");
         assert_eq!(saved, settings);
@@ -768,6 +786,8 @@ mod tests {
         assert!(!migrated.cert_installed);
         assert_eq!(migrated.cache_dir, "");
         assert!(migrated.cache_dir_prompted);
+        assert!(!migrated.export_enabled);
+        assert_eq!(migrated.export_dir, "");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -812,7 +832,48 @@ mod tests {
         assert!(!loaded.cert_installed);
         assert_eq!(loaded.cache_dir, "");
         assert!(loaded.cache_dir_prompted);
+        assert!(!loaded.export_enabled);
+        assert_eq!(loaded.export_dir, "");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_old_settings_without_export_fields_uses_defaults() {
+        let dir = temp_dir("old-no-export");
+        let path = dir.join(SETTINGS_FILE_NAME);
+        let old_json = r#"{
+            "base_url": "https://old.example/v1",
+            "api_key": "sk-test-old-secret",
+            "cache_dir": "",
+            "cache_dir_prompted": true
+        }"#;
+        write_plain_settings(&path, old_json);
+
+        let loaded = load_settings_from(&path).expect("load old settings");
+        assert!(!loaded.export_enabled);
+        assert_eq!(loaded.export_dir, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_trims_export_dir_and_keeps_toggle() {
+        let trimmed = Settings {
+            export_enabled: true,
+            export_dir: r"  E:\exports  ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(trimmed).expect("validate");
+        assert!(normalized.export_enabled);
+        assert_eq!(normalized.export_dir, r"E:\exports");
+
+        let blank = Settings {
+            export_enabled: true,
+            export_dir: "   ".to_string(),
+            ..Settings::default()
+        };
+        let normalized = validate_and_normalize(blank).expect("validate");
+        assert!(normalized.export_enabled);
+        assert_eq!(normalized.export_dir, "");
     }
 
     #[test]

@@ -5,7 +5,7 @@ pub mod settings;
 use serde_json::json;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -117,6 +117,56 @@ fn read_report_markdown(report_dir: String) -> Result<String, String> {
         return Err("报告文件 report.md 不存在".to_string());
     }
     fs::read_to_string(&report_path).map_err(|err| format!("读取报告失败：{err}"))
+}
+
+#[tauri::command]
+fn path_kind(path: String) -> String {
+    cli::path_kind_str(&PathBuf::from(path.trim())).to_string()
+}
+
+#[tauri::command]
+fn get_reports_dir() -> Result<String, String> {
+    cli::reports_dir().map(|path| path.to_string_lossy().into_owned())
+}
+
+fn validate_folder_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("路径不能为空".to_string());
+    }
+    let target = PathBuf::from(trimmed);
+    let meta = fs::metadata(&target).map_err(|_| format!("路径不存在：{}", target.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("不是文件夹：{}", target.display()));
+    }
+    Ok(target)
+}
+
+#[cfg(windows)]
+fn spawn_open_folder(target: &Path) -> Result<(), String> {
+    let mut command = Command::new("explorer.exe");
+    command
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(cli::CREATE_NO_WINDOW);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("打开文件夹失败：{err}"))
+}
+
+#[cfg(not(windows))]
+fn spawn_open_folder(_target: &Path) -> Result<(), String> {
+    Err("打开文件夹仅支持 Windows".to_string())
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let target = validate_folder_path(&path)?;
+    spawn_open_folder(&target)
 }
 
 fn validate_input(kind: &str, raw_path: &str) -> Result<PathBuf, String> {
@@ -279,8 +329,57 @@ pub fn run() {
             start_extract,
             start_review,
             cancel_run,
-            read_report_markdown
+            read_report_markdown,
+            path_kind,
+            get_reports_dir,
+            open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "paper-review-lib-test-{name}-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn path_kind_reports_file_dir_and_missing() {
+        let dir = temp_dir("path-kind");
+        let file = dir.join("paper.pdf");
+        fs::write(&file, b"%PDF-1.4").expect("write file");
+        assert_eq!(path_kind(dir.display().to_string()), "dir");
+        assert_eq!(path_kind(file.display().to_string()), "file");
+        assert_eq!(path_kind(dir.join("missing").display().to_string()), "missing");
+        assert_eq!(path_kind("   ".to_string()), "missing");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_folder_path_rejects_invalid_paths() {
+        let dir = temp_dir("open-folder");
+        let file = dir.join("paper.pdf");
+        fs::write(&file, b"%PDF-1.4").expect("write file");
+
+        assert!(validate_folder_path("   ").is_err());
+        assert!(validate_folder_path(&dir.join("missing").display().to_string()).is_err());
+        assert!(validate_folder_path(&file.display().to_string()).is_err());
+        let valid = validate_folder_path(&format!("  {}  ", dir.display())).expect("valid dir");
+        assert_eq!(valid, dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_reports_dir_points_to_appdata_reports() {
+        let path = cli::reports_dir().expect("reports dir");
+        assert!(path.ends_with("reports"));
+    }
 }

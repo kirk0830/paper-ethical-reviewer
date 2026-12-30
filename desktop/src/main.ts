@@ -57,6 +57,11 @@ const pathInput = byId<HTMLInputElement>('path-input');
 const pathError = byId<HTMLParagraphElement>('path-error');
 const browseFileBtn = byId<HTMLButtonElement>('browse-file-btn');
 const browseFolderBtn = byId<HTMLButtonElement>('browse-folder-btn');
+const exportEnabledInput = byId<HTMLInputElement>('export-enabled-input');
+const exportControls = byId<HTMLDivElement>('export-controls');
+const exportDirInput = byId<HTMLInputElement>('export-dir-input');
+const exportDirBrowseBtn = byId<HTMLButtonElement>('export-dir-browse-btn');
+const exportHint = byId<HTMLParagraphElement>('export-hint');
 const reviewBtn = byId<HTMLButtonElement>('review-btn');
 const extractBtn = byId<HTMLButtonElement>('extract-btn');
 const cancelBtn = byId<HTMLButtonElement>('cancel-btn');
@@ -116,6 +121,8 @@ const forensicsVisionModelInput = byId<HTMLInputElement>(
 );
 const cacheDirInput = byId<HTMLInputElement>('cache-dir-input');
 const cacheDirBrowseBtn = byId<HTMLButtonElement>('cache-dir-browse-btn');
+const retentionDirInput = byId<HTMLInputElement>('retention-dir-input');
+const retentionOpenBtn = byId<HTMLButtonElement>('retention-open-btn');
 const modelsTbody = byId<HTMLTableSectionElement>('models-tbody');
 const addModelBtn = byId<HTMLButtonElement>('add-model-btn');
 const settingsError = byId<HTMLDivElement>('settings-error');
@@ -212,6 +219,12 @@ let lastRunSucceeded = false;
 let saveQueue: Promise<void> = Promise.resolve();
 let mergeStarted = false;
 let cacheDirPromptSaving = false;
+
+type PathKind = 'file' | 'dir' | 'missing';
+let inputPathKind: PathKind = 'missing';
+let pathKindTimer: number | null = null;
+let pathKindRequestId = 0;
+let retentionDir = '';
 
 let logStick = true;
 
@@ -444,6 +457,8 @@ function cloneSettings(value: Settings): Settings {
     cert_installed: value.cert_installed,
     cache_dir: value.cache_dir,
     cache_dir_prompted: value.cache_dir_prompted,
+    export_enabled: value.export_enabled,
+    export_dir: value.export_dir,
   };
 }
 
@@ -513,6 +528,7 @@ async function refreshSettings(): Promise<void> {
   const settings = await invoke<Settings>('get_settings');
   currentSettings = settings;
   renderHomeControls();
+  renderExportControls();
   updateGlobalStatus();
   updateActionButtons();
 }
@@ -551,6 +567,59 @@ function clearPathError(): void {
   pathError.hidden = true;
   pathInput.classList.remove('is-invalid');
   pathInput.removeAttribute('aria-invalid');
+}
+
+// ---------- Report export controls ----------
+
+function renderExportControls(): void {
+  const settings = currentSettings;
+  const enabled = settings?.export_enabled ?? false;
+  exportEnabledInput.checked = enabled;
+  exportControls.hidden = !enabled;
+  const isDir = inputPathKind === 'dir';
+  exportDirInput.disabled = isDir;
+  exportDirBrowseBtn.disabled = isDir;
+  exportDirInput.placeholder = isDir
+    ? '报告将自动保存在对应文件夹中'
+    : '设置导出目录';
+  exportDirInput.value = isDir ? '' : (settings?.export_dir ?? '');
+  exportHint.textContent = isDir
+    ? '文件夹输入时将自动保存 report.md 到每篇论文所在文件夹。'
+    : '仅导出 report.md 到指定目录；report.json / llm_raw.txt 只留底不导出。';
+}
+
+async function refreshPathKind(): Promise<void> {
+  const raw = pathInput.value.trim();
+  const requestId = ++pathKindRequestId;
+  if (raw.length === 0) {
+    inputPathKind = 'missing';
+    renderExportControls();
+    return;
+  }
+  let kind: PathKind = 'missing';
+  try {
+    const result = await invoke<string>('path_kind', { path: raw });
+    if (result === 'file' || result === 'dir') {
+      kind = result;
+    }
+  } catch {
+    kind = 'missing';
+  }
+  if (requestId !== pathKindRequestId) {
+    return;
+  }
+  inputPathKind = kind;
+  renderExportControls();
+}
+
+function schedulePathKindCheck(): void {
+  if (pathKindTimer !== null) {
+    window.clearTimeout(pathKindTimer);
+  }
+  pathKindTimer = window.setTimeout(() => {
+    pathKindTimer = null;
+    void refreshPathKind();
+  }, 250);
 }
 
 // ---------- Progress band / steps / details ----------
@@ -1048,6 +1117,7 @@ async function startRun(kind: RunKind): Promise<void> {
   setRunning(true);
   startElapsed();
   try {
+    await saveQueue;
     if (kind === 'extract') {
       await invoke<void>('start_extract', { path: rawPath });
       setStatusLine('正在解析文本...');
@@ -1287,6 +1357,20 @@ async function handleRunEvent(payload: RunEventPayload): Promise<void> {
       setStep('report', 'done');
       setStatusLine(`报告已写入：${paperId}`);
       await showReport(dir, paperId);
+      break;
+    }
+    case 'report_exported': {
+      const path = String(payload.path ?? '');
+      setStatusLine(`报告已导出：${path}`);
+      appendLog(`[提示] 报告已导出：${path}`);
+      break;
+    }
+    case 'export_fallback': {
+      const reason = String(payload.reason ?? '');
+      const message = `导出失败（${reason}），报告已留底于留底目录`;
+      setStatusLine(message);
+      showToast('导出失败，报告已留底于留底目录', 'error');
+      appendLog(`[警告] ${message}`);
       break;
     }
     case 'paper_finished': {
@@ -1824,7 +1908,37 @@ function buildSettingsFromModal(): Settings {
     cert_installed: base?.cert_installed ?? false,
     cache_dir: cacheDir,
     cache_dir_prompted: cacheDirPrompted,
+    export_enabled: base?.export_enabled ?? false,
+    export_dir: base?.export_dir ?? '',
   };
+}
+
+async function loadRetentionDir(): Promise<void> {
+  try {
+    retentionDir = await invoke<string>('get_reports_dir');
+    retentionDirInput.value = retentionDir;
+    retentionDirInput.title = retentionDir;
+  } catch (error) {
+    retentionDirInput.value = '%APPDATA%\\paper-ethical-reviewer\\reports';
+    appendLog(`[错误] 读取报告留底目录失败：${errorMessage(error)}`);
+  }
+}
+
+async function openRetentionFolder(): Promise<void> {
+  try {
+    if (retentionDir.length === 0) {
+      await loadRetentionDir();
+    }
+    if (retentionDir.length === 0) {
+      throw new Error('留底目录不可用');
+    }
+    await invoke<void>('open_folder', { path: retentionDir });
+    appendLog(`[设置] 已打开留底目录：${retentionDir}`);
+  } catch (error) {
+    const message = errorMessage(error);
+    showToast(`打开文件夹失败：${message}`, 'error');
+    appendLog(`[错误] 打开文件夹失败：${message}`);
+  }
 }
 
 async function openSettings(): Promise<void> {
@@ -1834,6 +1948,7 @@ async function openSettings(): Promise<void> {
   hideSettingsError();
   try {
     const settings = await invoke<Settings>('get_settings');
+    void loadRetentionDir();
     applySettingsToModal(settings);
     setOcrAdvancedExpanded(
       settings.ocr.paddleocr.url.length > 0 ||
@@ -1867,6 +1982,7 @@ function closeSettings(): void {
   mineruTokenInput.value = '';
   paddleKeyInput.value = '';
   cacheDirInput.value = '';
+  retentionDirInput.value = '';
   apiKeyInput.type = 'password';
   mineruTokenInput.type = 'password';
   paddleKeyInput.type = 'password';
@@ -2124,10 +2240,63 @@ function closeAbout(): void {
 // ---------- Event wiring ----------
 
 function wireEvents(): void {
+  exportEnabledInput.addEventListener('change', () => {
+    if (currentSettings === null) {
+      renderExportControls();
+      return;
+    }
+    currentSettings.export_enabled = exportEnabledInput.checked;
+    renderExportControls();
+    persistSelection();
+    appendLog(
+      `[设置] 报告导出已${exportEnabledInput.checked ? '开启' : '关闭'}`,
+    );
+  });
+
+  exportDirInput.addEventListener('input', () => {
+    if (currentSettings === null) {
+      return;
+    }
+    currentSettings.export_dir = exportDirInput.value;
+  });
+
+  exportDirInput.addEventListener('change', () => {
+    if (currentSettings === null) {
+      return;
+    }
+    currentSettings.export_dir = exportDirInput.value.trim();
+    exportDirInput.value = currentSettings.export_dir;
+    persistSelection();
+  });
+
+  exportDirBrowseBtn.addEventListener('click', () => {
+    void (async () => {
+      try {
+        const selected = await openDialog({
+          directory: true,
+          multiple: false,
+          title: '选择导出目录',
+        });
+        if (selected !== null && currentSettings !== null) {
+          currentSettings.export_dir = selected;
+          renderExportControls();
+          persistSelection();
+        }
+      } catch (error) {
+        appendLog(`[错误] 打开文件夹对话框失败：${errorMessage(error)}`);
+      }
+    })();
+  });
+
+  retentionOpenBtn.addEventListener('click', () => {
+    void openRetentionFolder();
+  });
+
   pathInput.addEventListener('input', () => {
     clearPathError();
     clearRunOutcome();
     updateActionButtons();
+    schedulePathKindCheck();
   });
 
   browseFileBtn.addEventListener('click', () => {
@@ -2142,6 +2311,7 @@ function wireEvents(): void {
           clearPathError();
           clearRunOutcome();
           updateActionButtons();
+          schedulePathKindCheck();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件对话框失败：${errorMessage(error)}`);
@@ -2161,6 +2331,7 @@ function wireEvents(): void {
           clearPathError();
           clearRunOutcome();
           updateActionButtons();
+          schedulePathKindCheck();
         }
       } catch (error) {
         appendLog(`[错误] 打开文件夹对话框失败：${errorMessage(error)}`);
@@ -2510,6 +2681,8 @@ async function init(): Promise<void> {
     setStatusLine(`读取设置失败：${message}`);
     appendLog(`[错误] 读取设置失败：${message}`);
   }
+  renderExportControls();
+  void refreshPathKind();
   promptCacheDirIfNeeded();
 }
 
