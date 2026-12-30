@@ -1,0 +1,39 @@
+# TASK-050: 桌面壳批量汇总表与进度带单篇化
+
+- 状态：Pending
+- 依赖：TASK-049（open_folder 命令、导出 UI 就绪）、TASK-048（source_dir 事件字段）、ADR-0017
+- 派发对象：`-bqiao` 子代理（桌面壳前端实现）
+
+## 背景
+
+ADR-0017 §7 已裁定批量展示方案：右列上方四列汇总表；「显示报告」完成后才可点；「打开文件夹」常开；底部进度带改为当前单篇进度；批量时 report_written 不自动覆盖报告区。本卡为前端为主（含 mock 桥），不改 CLI。
+
+必读：`RULES.md`、`docs/adr/0017-report-retention-export-batch-display.md` §7、`desktop/src/main.ts`（handleRunEvent、showReport、步骤带）、`desktop/src/mock.ts`。
+
+## 范围
+
+1. **批量汇总表**：`run_started` count > 1 时在右列报告区上方渲染表格，四列：
+   - 文件夹名称：论文 source_name（run_started papers / paper_started）；
+   - 审查状态：复用步骤带节点文案（当前篇实时刷新，如「正在审查第 2/3 批」；完成篇定格「报告已写入」/「论文处理失败：…」/ partial 文案）。**列宽固定**，状态单元格溢出横向滚动（用户裁定）；
+   - 「显示报告」按钮：该篇 `report_written` 后才 enabled；点击调既有 `read_report_markdown` 渲染该篇报告（用事件携带的报告路径/paper_id 定位）；
+   - 「打开文件夹」按钮：调 TASK-049 的 `open_folder`，路径取该篇 `source_dir`（TASK-048 已保证事件携带）；始终 enabled。
+   - 行状态与步骤带颜色语义一致（done/error/partial 区分）。
+2. **报告区行为**：批量模式下 `report_written` 不自动刷新报告区；报告区默认提示「点击表格中的『显示报告』查看对应报告」；单篇模式行为完全不变。切换新运行时清空旧表格与选择。
+3. **进度带单篇化**：批量时进度带标题显示当前运行篇名（paper_started 驱动，现有重置逻辑保留），定位为单篇进度；全局批次结果仍由状态行「运行结束：成功 X 篇，失败 Y 篇」承担。单篇模式不变。
+4. **mock 桥**：新增 `?mockBatch=1` 演示序列：3 篇（含 1 篇失败或 partial），完整事件序（run_started→逐篇 paper_started/…/report_written→run_finished），供浏览器走查表格按钮门控与报告切换。
+5. **门禁**：`tsc --noEmit && vite build` 零错误；不引入新依赖。
+
+## 验收标准
+
+- 浏览器 mock 走查（组长独立复核）：mockBatch 下表格四列齐全、状态随事件刷新、显示报告门控正确、点击切换报告、打开文件夹调用正确路径、进度带显示当前篇名、失败篇文案正确。
+- 单篇模式（现有 mock 序列）行为零回归。
+- `git status` 仅含 desktop/ 范围。
+
+## 禁区
+
+- 不改 CLI 与 Rust 业务逻辑（open_folder 缺失等依赖问题只报告）；不执行 `git commit`/`git push`；不提问，歧义按 ADR-0017 或最合理默认执行并写入「假设与待决」。
+- 不顺手重构无关 UI；不引入新 npm 依赖。
+
+## 交付报告格式
+
+交付 `scratch/TASK-050-delivery.md`：改动文件清单、build 结果、mock 走查 URL 与步骤、假设与待决。回复 ≤ 150 字摘要。

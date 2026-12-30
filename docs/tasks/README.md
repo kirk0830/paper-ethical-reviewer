@@ -73,4 +73,7 @@
 | [TASK-045](TASK-045-long-paper-backend-stability.md) | 长论文后端稳定性：批次容错/恢复链/partialjson 抢救/批次检查点/缓存目录 env 与 `--cache-dir`/`--cert`（ADR-0016） | TASK-043、044 | Accepted |
 | [TASK-046](TASK-046-desktop-batch-progress-cache-settings.md) | 桌面批次进度带动态节点与 partial 展示、Rust `cache_dir` 设置/首次弹窗/环境注入（ADR-0016） | TASK-045 | Accepted |
 | [TASK-047](TASK-047-release-0.1.1-nsis-zh-e2e-cert.md) | 版本 0.1.1、NSIS 简体中文、全量打包安装验收与证书注入真实冒烟（ADR-0016） | TASK-045、046 | Accepted |
+| [TASK-048](TASK-048-cli-export-fixtures-error-guidance.md) | CLI 导出参数/事件、batch 测试夹具、混合结构报错指引（ADR-0017） | TASK-045 | Pending |
+| [TASK-049](TASK-049-desktop-export-retention-settings.md) | 桌面壳导出 UI 与模式联动、留底目录可见化、Rust 注入/open_folder（ADR-0017） | TASK-048 | Pending |
+| [TASK-050](TASK-050-desktop-batch-table-progress.md) | 桌面壳批量汇总表四列与进度带单篇化、mockBatch 演示（ADR-0017） | TASK-048、049 | Pending |
 

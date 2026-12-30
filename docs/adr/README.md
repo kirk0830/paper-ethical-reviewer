@@ -35,3 +35,4 @@ ADr 记录对架构、技术选型或对外行为有长期影响的决定。每�
 | [0014](0014-release-engineering-about-page.md) | 发布工程与关于页 | Accepted | 2026-12-29 |
 | [0015](0015-multimodal-main-review.md) | 多模态主审查（全页图像 + 分批） | Accepted | 2026-12-29 |
 | [0016](0016-long-paper-stability-partial-json-progress-cache.md) | 长论文稳定性：批次容错与断点续跑、partialjson 抢救、进度带批次节点、缓存目录与中文安装向导 | Accepted | 2026-12-30 |
+| [0017](0017-report-retention-export-batch-display.md) | 报告留底与导出、文件夹报错指引、批量汇总表与进度带单篇化 | Accepted | 2026-12-30 |
