@@ -76,7 +76,9 @@
   - 估算 token 超出 `llm.context_window - 输出预留` 时启用。
   - 按文档/章节标题切块（超长章节定长切分、带少量重叠）→ 每块同提示词审查得部分问题 → 一次 LLM 合并（只去重合并、禁止新增问题）；合并解析失败则确定性并集兜底。
   - `report.json` 的 `run.mode` 记录 `single` / `map-reduce`。
-- 结构化输出：先尝试 `response_format={"type":"json_object"}`，网关拒绝该参数则去掉后重试；解析器剥离代码块围栏并提取首个 JSON 对象；校验失败时带纠错提示重试一次，仍失败则将原文存入 `llm_raw.txt` 并在报告中标注解析失败。
+- 结构化输出：先尝试 `response_format={"type":"json_object"}`，网关拒绝该参数则去掉后重试；解析器剥离代码块围栏并提取首个 JSON 对象。截断与不完整 JSON 恢复链（ADR-0016）：加大预算重发（不带坏输出，`max_tokens=16000`）→ 降批二分（至单页/最小文本块，子批结果本地确定性合并）→ `partialjson` 逐条抢救（抢救结果 limitations 明示丢弃条数与漏报风险，且不写批次检查点）。仍失败则将原文存入 `llm_raw.txt`。
+- 批次容错与部分交付（ADR-0016）：单批失败不中断后续批次；≥1 个批次有结果时生成 `report.json`/`report.md`/`llm_raw.txt`，`limitations` 与 `run.partial`/`failed_batches` 标出未覆盖页集，该篇仍记 `failed`（退出码 1，先发 `report_written` 再发 `paper_failed(partial=true)`）；全部批次失败才不出报告但落盘 `llm_raw.txt`。`merge` 网络失败或过大回退确定性合并。400 须含图像关键词且无上下文超长词才判拒图。
+- 批次检查点（ADR-0016）：干净顶层批结果原子写入 `<cache_root>/review_batches/<key>.json`（key 含 PDF sha256、页集、图像/模型/effort/提示/批次上下文哈希，不含密钥）；成功后保留，超 200MB 按 mtime LRU 清理；`--no-cache` 不读不写。命中不计入当次 `usage`，另计 `cache_hits`/`cached_tokens`。
 - 重试：网络/5xx/429 指数退避，最多 `max_retries` 次；超时 `timeout_s`。
 
 ## 6. 输出
@@ -136,6 +138,7 @@ cache_dir = ""             # 空 = LOCALAPPDATA 默认
   - `ocr.paddleocr.api_key`：`PADDLEOCR_API_KEY` → `PADDLE_OCR_API`
 - 其他环境变量：`llm.base_url` 为空时回退 `PARATERA_MAAS_URL`；PaddleOCR 读取 `PADDLE_OCR_URL`（完整 job 地址，默认官方 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`）与 `PADDLE_OCR_MODEL`（默认 `PaddleOCR-VL-1.8`）；显式构造参数优先于环境变量。MinerU API base 固定官方 `https://mineru.net/api/v4`。
 - 命令行覆盖：`--base-url --model --reasoning-effort --api-key`（仅本次运行生效，不落盘）。
+- `--cert` 与缓存目录（ADR-0016）：`review --cert FILE.cert` 直接解密便携证书注入 LLM（含 selected_effort/context_window）与 OCR 凭据到内存配置（空字段不覆盖），优先级为 config/env 之上、`--base-url` 等显式命令行参数之下；不写环境变量、不落盘、不打印密钥。缓存根目录优先级 `--cache-dir` > `PAPER_REVIEW_CACHE` > `paths.cache_dir` > 默认用户缓存目录，作用于 OCR 缓存、取证缓存、页面 PNG 渲染缓存与批次检查点。
 - 会话环境变量覆盖（桌面壳注入，ADR-0006/0008）：`PAPER_REVIEW_LLM_BASE_URL / _API_KEY / _MODEL / _REASONING_EFFORT / _CONTEXT_WINDOW`（仅非空生效；`_CONTEXT_WINDOW` 解析为正整数覆盖 `llm.context_window`，影响 map-reduce 分段）。优先级：命令行参数 > 会话环境变量 > config.toml/凭据管理器/服务商环境变量。
 - OCR 会话环境变量覆盖（ADR-0009）：`PAPER_REVIEW_OCR_MODE / _CLOUD_PROVIDER / _FALLBACK_PROVIDER（none=禁用降级）/ _MINERU_TOKEN / _PADDLEOCR_API_KEY / _PADDLEOCR_URL / _PADDLEOCR_MODEL`，仅非空生效，凭据覆盖优先于凭据管理器与服务商环境变量。
 - 可移植证书（ADR-0009）：`paper-review cert export --out F` 从桌面 settings.dat 组装 payload 并以 AES-256-GCM（K=SHA256("paper-ethical-reviewer-cert-v1")）加密为 `.cert`；桌面导入/卸载证书；导入后 API 输入框只读显示「已通过证书进行配置」。
@@ -145,13 +148,14 @@ cache_dir = ""             # 空 = LOCALAPPDATA 默认
 ```
 paper-review review <paths...> [--out DIR] [--prompt-file F | --prompt TEXT]
                   [--ocr auto|always|local] [--no-cache] [--batch]
+                  [--cache-dir DIR] [--cert FILE.cert]
                   [--config F] [--events -|FILE]
                   [--base-url URL --api-key KEY --model M --reasoning-effort E]
+paper-review extract <pdf> [--ocr ...] [--out DIR] [--cache-dir DIR] [--no-cache]
 paper-review config set <dotted.key> <value>
 paper-review config set-key <llm.api_key|ocr.mineru.token|ocr.paddleocr.api_key> [--stdin]
 paper-review config show
-paper-review config test        # 最小请求验证 LLM 连通与鉴权
-paper-review extract <pdf> [--ocr ...] [--out DIR]   # 调试：单跑文本化看 markdown
+paper-review config test        # 最小请求验证 LLM 连通与鉴权（extract 见上）
 paper-review --version / --help
 ```
 
@@ -159,6 +163,7 @@ paper-review --version / --help
 
 - `--events -`：stdout 仅输出 NDJSON（每行一个 JSON 进度事件），人类日志走 stderr；GUI 恒带此参数。
 - 事件：`run_started` / `paper_started` / `extract_started` / `extract_finished`(backend, cache_hit, pages) / `llm_started`(mode, attempt) / `llm_finished`(usage) / `report_written` / `paper_finished`(status) / `paper_failed`(error) / `run_finished`(ok, failed)。
+- 批次进度事件（ADR-0016）：`llm_plan`(mode, batches) / `batch_started`(index,total,document,pages) / `batch_progress`(index,total,phase,detail,...) / `batch_finished`(index,total,status,pages,issues，status∈ok|cached|salvaged|failed) / `merge_started` / `merge_finished`。`paper_failed` 在部分交付时带 `partial=true` 与 `report_dir`，且位于 `report_written` 之后。
 - stdout 强制 UTF-8（Windows 控制台默认 GBK 需处理）。
 - 取消：stdin 写入 `{"cmd":"cancel"}`；壳侧兜底 `taskkill /PID <pid> /T /F`（PyInstaller onedir 可能有子进程）。
 - 退出码：0 全部成功；1 存在篇失败；2 参数/配置错误；130 用户取消。
@@ -189,6 +194,7 @@ E:\paper-ethical-reviewer\
 - **界面视觉与交互（ADR-0007，取代 ADR-0006 §6 的视觉/布局部分）**：Quiet workspace 浅色基线 + 深色模式（CSS 令牌切换，localStorage 持久化）；顶栏（品牌 + 主题切换 + 设置）；主区两栏——左栏运行控制（论文输入卡片 + 开始审查/仅解析文本/取消 + 运行状态卡片：状态徽章、三步进度条、明细），右栏标签页（审查报告 / 运行日志）；报告经 marked + DOMPurify 渲染为排版化 HTML（72ch 阅读列、严重度徽章、风险徽章），不再用 `<pre>` 原文；窄于 980px 退化单列；dev-only mock 桥支持纯浏览器预览。后端契约不变。
 - **按模型设置与主页联动（ADR-0008，取代 ADR-0006 §5 数据结构、扩展 ADR-0007）**：思考强度与上下文窗口（200K/400K/1M，默认 400K）下沉为每个模型属性，模型单独保存；仅支持一个供应商（Base URL 保持显示、API Key 密码态）；设置页「已添加」模型表格（名称/思考强度胶囊/上下文胶囊/编辑删除）+ 添加模型小页面（代号/思考强度多选/高级选项折叠上下文窗口，左下保存与清空）；主页左栏「模型与参数」卡片三级联动下拉（模型→思考强度→上下文窗口）；上下文窗口经新增 `PAPER_REVIEW_LLM_CONTEXT_WINDOW` 贯通 CLI；主页底部状态栏（红/黄/绿状态灯 + 状态文字 + 灰色斜体开发者署名）。
 - **证书/OCR/教程（ADR-0009）**：可移植 `.cert`（AES-256-GCM 内嵌密钥）经 CLI `cert export` 导出、桌面导入/卸载；设置新增 OCR 节（凭据+主备+模式）经 `PAPER_REVIEW_OCR_*` 注入运行时生效；导入后 API 框只读「已通过证书进行配置」+「卸载证书」出口；设置内灰色下划线链接开三 tab API 配置教程（LLM/PaddleOCR/MinerU）；移除 DeepSeek 等供应商 hardcode，全新安装为未配置态。
+- **长论文稳定性配套（ADR-0016）**：① 进度带 map-reduce 时动态渲染为 `文本抽取 → 审查（1/n）…审查（n/n） → 合并 → 报告生成`（`llm_plan` 触发替换；`batch_progress` 阶段二分/重试只改状态行不增删节点；某批 `failed` 显示 error 节点但后续批次继续；单行固定高度横向滚动并平滑跟随当前批）；`report_written` 后遇 `paper_failed(partial=true)` 保留已加载报告与已完成节点，状态行提示部分完成且运行记失败。② `Settings` 增 `cache_dir`（默认空）与 `cache_dir_prompted`（新建默认 false 弹首次选目录框，老用户升级旧 settings.dat 缺省置 true 不打扰）；Rust spawn 时非空注入 `PAPER_REVIEW_CACHE`；首次启动弹窗用已有 `@tauri-apps/plugin-dialog` 浏览目录，设置页亦提供缓存目录编辑；导入 `.cert` 不清空用户 `cache_dir`。③ `tauri.conf.json` `bundle.windows.nsis` 设 `languages=["SimpChinese"]`、`displayLanguageSelector=false`（安装/卸载纯简体中文、不弹语言框），不改 `productName`。④ 版本号升至 `0.1.1`，验收通过后推 tag `v0.1.1` 触发 GitHub Release。⑤ 真实测试在用户已关闭系统环境变量前提下，一律走 `--cert` 或桌面导入证书（`dist/handoff/paper-ethical-reviewer.cert`），严禁重读系统密钥，总真实运行 3–5 次。
 
 ## 11. 待续项
 

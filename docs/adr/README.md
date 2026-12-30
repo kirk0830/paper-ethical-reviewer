@@ -25,3 +25,13 @@ ADr 记录对架构、技术选型或对外行为有长期影响的决定。每�
 | [0004](0004-desktop-tauri2-sidecar.md) | 桌面壳采用 Tauri 2 + sidecar，CLI 用 PyInstaller onedir 分发 | Accepted | 2026-12-29 |
 | [0005](0005-output-schema-1.1-and-prompt-adaptation.md) | 输出 schema 升至 1.1（evidence_grade / limitations）并适配提示词与环境变量 | Accepted | 2026-12-29 |
 | [0006](0006-tauri-desktop-shell.md) | Tauri 2 桌面壳：界面结构、DPAPI 加密设置与 CLI 会话环境变量注入 | Accepted | 2026-12-29 |
+| [0007](0007-desktop-ui-redesign.md) | 桌面壳界面视觉重设计与报告排版 | Accepted | 2026-12-29 |
+| [0008](0008-per-model-settings-status-bar.md) | 按模型设置与主页三级联动、状态栏 | Accepted | 2026-12-29 |
+| [0009](0009-certificate-ocr-config-tutorials.md) | 可移植证书、OCR 配置与教程 | Accepted | 2026-12-29 |
+| [0010](0010-workspace-layout-progress-band.md) | 工作区布局与全宽进度带 | Accepted | 2026-12-29 |
+| [0011](0011-seed-replay-forensics.md) | Seed 重放取证 | Accepted | 2026-12-29 |
+| [0012](0012-tips-panel-button-gating.md) | 提示卡承载消息与运行按钮门控 | Accepted | 2026-12-29 |
+| [0013](0013-progress-band-compact-tips-scroll.md) | 进度带紧凑化与提示卡固定高度滚动 | Accepted | 2026-12-29 |
+| [0014](0014-release-engineering-about-page.md) | 发布工程与关于页 | Accepted | 2026-12-29 |
+| [0015](0015-multimodal-main-review.md) | 多模态主审查（全页图像 + 分批） | Accepted | 2026-12-29 |
+| [0016](0016-long-paper-stability-partial-json-progress-cache.md) | 长论文稳定性：批次容错与断点续跑、partialjson 抢救、进度带批次节点、缓存目录与中文安装向导 | Accepted | 2026-12-30 |
