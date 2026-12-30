@@ -42,4 +42,4 @@
 
 ## 验收记录
 
-- [2026-12-30] 验收：通过。组长独立复核：注册表 DisplayVersion=0.1.2、主程序 FileVersion=0.1.2、安装目录 sidecar --version=0.1.2 且 review --help 含 --export-dir/--export-in-place；全仓源码 grep 0.1.1 零命中；pytest 830 passed；导出产物命名实测正确（alpha-paper-ethical-review-<时间戳>.md 与批量三篇 paper-ethical-review-<时间戳>.md）；混合结构新指引文案实测触发（退出码 2）；10 张真实窗口截图齐全，目检 gui-09（四列表格/选中行/报告区独立滚动/进度带篇名）与 gui-04（文件夹模式锁定 placeholder）符合 ADR-0017。密钥扫描 0 命中、settings.dat 字节级还原（sha256 一致）。备注：①README 版本行与 test_cli_config 硬编码断言由子代理一并同步（合理）；②观察项「7 篇短样本 6 篇触发截断抢救」非本卡引入，已另行向用户报告待裁定。提交：<hash>
+- [2026-12-30] 验收：通过。组长独立复核：注册表 DisplayVersion=0.1.2、主程序 FileVersion=0.1.2、安装目录 sidecar --version=0.1.2 且 review --help 含 --export-dir/--export-in-place；全仓源码 grep 0.1.1 零命中；pytest 830 passed；导出产物命名实测正确（alpha-paper-ethical-review-<时间戳>.md 与批量三篇 paper-ethical-review-<时间戳>.md）；混合结构新指引文案实测触发（退出码 2）；10 张真实窗口截图齐全，目检 gui-09（四列表格/选中行/报告区独立滚动/进度带篇名）与 gui-04（文件夹模式锁定 placeholder）符合 ADR-0017。密钥扫描 0 命中、settings.dat 字节级还原（sha256 一致）。备注：①README 版本行与 test_cli_config 硬编码断言由子代理一并同步（合理）；②观察项「7 篇短样本 6 篇触发截断抢救」非本卡引入，已另行向用户报告待裁定。提交：a86924e
