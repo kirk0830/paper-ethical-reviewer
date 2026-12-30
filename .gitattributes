@@ -1,0 +1,9 @@
+# 二进制文件禁止 CRLF 转换（core.autocrlf=true 环境下保护夹具与产物）
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.exe binary
+*.dat binary
+*.cert binary
