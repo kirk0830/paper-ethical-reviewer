@@ -25,7 +25,8 @@ export type IconName =
   | 'pencil'
   | 'trash'
   | 'sliders'
-  | 'chevron';
+  | 'chevron'
+  | 'book';
 
 const ICON_PATHS: Record<IconName, string> = {
   brand:
@@ -93,6 +94,9 @@ const ICON_PATHS: Record<IconName, string> = {
     '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/>' +
     '<path d="M1 14h6M9 8h6M17 16h6"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
+  book:
+    '<path d="M2 4.5A2.5 2.5 0 0 1 4.5 2H20v18H4.5A2.5 2.5 0 0 1 2 17.5z"/>' +
+    '<path d="M2 17.5A2.5 2.5 0 0 1 4.5 15H20M8 7h7M8 11h5"/>',
 };
 
 /**

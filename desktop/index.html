@@ -23,6 +23,9 @@
           >
             <span data-icon="moon"></span><span>夜晚模式</span>
           </button>
+          <button id="guide-btn" type="button" class="btn btn--secondary">
+            <span data-icon="book"></span><span>使用向导</span>
+          </button>
           <button id="about-btn" type="button" class="btn btn--secondary">
             <span data-icon="brand"></span><span>关于</span>
           </button>
@@ -1268,6 +1271,493 @@
           </div>
           <div class="modal-footer">
             <button id="tutorial-close-footer-btn" type="button" class="btn btn--secondary">
+              关闭
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="guide-modal"
+        class="modal modal--guide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="guide-title"
+        hidden
+      >
+        <div class="modal-card modal-card--guide">
+          <div class="modal-header">
+            <h2 id="guide-title" class="modal-title">使用向导</h2>
+            <button
+              id="guide-close-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="关闭使用向导"
+            ></button>
+          </div>
+          <div class="guide-body">
+            <div
+              class="guide-tabs"
+              role="tablist"
+              aria-label="使用向导模式"
+            >
+              <button
+                id="guide-tab-simple"
+                type="button"
+                class="guide-tab guide-tab--active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="guide-panel-simple"
+                tabindex="0"
+              >
+                简单模式（仅正文PDF）
+              </button>
+              <button
+                id="guide-tab-classic"
+                type="button"
+                class="guide-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="guide-panel-classic"
+                tabindex="-1"
+              >
+                经典模式（正文PDF+SI）
+              </button>
+              <button
+                id="guide-tab-advanced"
+                type="button"
+                class="guide-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="guide-panel-advanced"
+                tabindex="-1"
+              >
+                高级模式（批量审查）
+              </button>
+            </div>
+            <p class="guide-disclaimer" role="note">
+              <span data-icon="alert" data-icon-size="14"></span>
+              <span
+                >说明：本向导所有截图为演示数据（自造样本、开发预览环境），不包含任何真实稿件内容。</span
+              >
+            </p>
+            <div id="guide-panels" class="guide-panels">
+              <div
+                id="guide-panel-simple"
+                class="guide-panel"
+                role="tabpanel"
+                aria-labelledby="guide-tab-simple"
+                tabindex="0"
+              >
+                <section class="guide-section">
+                  <h3 class="guide-h3">适用场景</h3>
+                  <p class="guide-p">
+                    审查一篇只提供正文 PDF 的论文（最常见场景）。工具先在本地抽取
+                    PDF 文本，文本层不达标时改走云端 OCR，再把文本交给大语言模型生成结构化审查报告。
+                  </p>
+                  <p class="guide-p">
+                    术语：<strong>SI</strong
+                    >（Supplementary Information，补充材料）指论文附录、支撑信息等随正文提交的材料；主审查当前版本仅支持
+                    PDF，SI 若为 Microsoft Word 等格式需先手动转为 PDF。
+                  </p>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">输入结构要求</h3>
+                  <ul class="guide-list">
+                    <li>
+                      <strong>单个 PDF 文件</strong>：如
+                      <code>D:\Downloads\sample-paper.pdf</code>，用「选择
+                      PDF」或直接输入路径即可。
+                    </li>
+                    <li>
+                      <strong>平铺文件夹</strong>：目录内直接放 PDF
+                      且没有子文件夹时，视为一篇论文（正文与 SI
+                      可平铺放同一目录，详见经典模式）。
+                    </li>
+                    <li>
+                      目录中同时直接含 PDF
+                      与子文件夹会触发「混合结构」报错，工具不会自动猜测结构（报错原文见高级模式卡）。
+                    </li>
+                  </ul>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">操作步骤</h3>
+                  <ol class="guide-list">
+                    <li>
+                      在左栏「论文输入」点击「选择 PDF」，或直接在路径框输入文件路径；
+                    </li>
+                    <li>
+                      如需另存报告副本，勾选「审查完成后导出审查报告」，再点「浏览…」选择导出目录；单文件输入时导出路径框可编辑（占位文字「设置导出目录」）；
+                    </li>
+                    <li>
+                      点击「开始审查」，底部工作进度带依次显示 文本抽取 → 模型审查
+                      → 报告生成；
+                    </li>
+                    <li>
+                      完成后右栏「审查报告」自动展示报告；切到「运行日志」可查看逐条事件（含导出路径）。
+                    </li>
+                  </ol>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">导出与留底行为</h3>
+                  <ul class="guide-list">
+                    <li>
+                      <strong>导出</strong>：勾选后仅把审查报告副本写入所选导出目录，文件名为
+                      <code>&lt;正文文件名&gt;-ethical-review-&lt;时间戳&gt;.md</code>（时间戳格式
+                      YYYYMMDD-HHMMSS，取报告生成时刻的本地时间）。
+                    </li>
+                    <li>
+                      <strong>只导出一份</strong>：report.json 与 llm_raw.txt
+                      只留底、不导出；导出失败（目录只读、无权限等）不会中断审查，报告仍保留在留底目录，界面会提示回退原因。
+                    </li>
+                    <li>
+                      <strong>留底三件套</strong>：无论是否勾选导出，report.md /
+                      report.json / llm_raw.txt 都会自动留底到
+                      <code
+                        >%APPDATA%\paper-ethical-reviewer\reports\&lt;paper-id&gt;\</code
+                      >，可在「设置 → 通用设置 → 报告留底目录」一键打开。
+                    </li>
+                  </ul>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">界面演示（截图为演示数据）</h3>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="simple-input"
+                      alt="单文件输入与导出控件"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 1 单文件输入与导出控件：已勾选「审查完成后导出审查报告」并选定导出目录。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="simple-running"
+                      alt="运行中进度带"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 2 运行中：底部工作进度带显示 文本抽取 → 模型审查 → 报告生成。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="simple-report"
+                      alt="完成后的审查报告"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 3 完成报告：单篇模式完成后，右栏自动展示该篇审查报告。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="simple-export-log"
+                      alt="导出事件日志"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 4 导出事件：运行日志中的 report_exported 记录了导出路径与文件名。
+                    </figcaption>
+                  </figure>
+                </section>
+              </div>
+
+              <div
+                id="guide-panel-classic"
+                class="guide-panel"
+                role="tabpanel"
+                aria-labelledby="guide-tab-classic"
+                tabindex="0"
+                hidden
+              >
+                <section class="guide-section">
+                  <h3 class="guide-h3">适用场景</h3>
+                  <p class="guide-p">
+                    一篇论文的正文 PDF 与 SI（补充材料）一起提供，且两者平铺在同一个文件夹内。
+                  </p>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">输入结构要求</h3>
+                  <ul class="guide-list">
+                    <li>
+                      把正文与 SI 平铺放在同一文件夹（例如
+                      <code>D:\Downloads\papers\classic-paper\</code> 下放
+                      main.pdf 与 SI 的 PDF），目录内不要放子文件夹。
+                    </li>
+                    <li>
+                      仅含 PDF 的平铺文件夹会被视为「一篇论文」；若目录中同时直接含 PDF
+                      与子文件夹，会报「混合结构」错误（原文见高级模式卡）。
+                    </li>
+                  </ul>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">操作步骤</h3>
+                  <ol class="guide-list">
+                    <li>点击「选择文件夹」，或在路径框输入该论文文件夹路径；</li>
+                    <li>
+                      如需导出，勾选「审查完成后导出审查报告」：文件夹输入时导出路径自动锁定（路径框与「浏览…」禁用，占位文字「报告将自动保存在对应文件夹中」）；
+                    </li>
+                    <li>
+                      点击「开始审查」，文本抽取阶段会一并读取文件夹内的正文与 SI 的 PDF；
+                    </li>
+                    <li>
+                      完成后右栏自动展示报告；「运行日志」可查看导出的文件名。
+                    </li>
+                  </ol>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">导出与留底行为</h3>
+                  <ul class="guide-list">
+                    <li>
+                      <strong>就地导出</strong>：文件夹输入不可自定义导出目录；勾选后报告副本自动保存到该论文所在文件夹，文件名为
+                      <code>paper-ethical-review-&lt;时间戳&gt;.md</code>（同一秒重跑同名冲突时追加
+                      -2、-3 后缀）。
+                    </li>
+                    <li>
+                      <strong>仅导出审查报告副本</strong>：report.json 与 llm_raw.txt
+                      只留底、不导出；导出失败不中断审查，报告仍留底于留底目录。
+                    </li>
+                    <li>
+                      <strong>留底三件套</strong>：report.md / report.json /
+                      llm_raw.txt 自动留底到
+                      <code
+                        >%APPDATA%\paper-ethical-reviewer\reports\&lt;paper-id&gt;\</code
+                      >，可在「设置 → 通用设置 → 报告留底目录」打开。
+                    </li>
+                  </ul>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">界面演示（截图为演示数据）</h3>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="classic-locked"
+                      alt="文件夹输入的导出锁定态"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 1 文件夹输入锁定导出：路径框与「浏览…」按钮禁用，并提示「报告将自动保存在对应文件夹中」。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="classic-report"
+                      alt="平铺文件夹的完成报告"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 2 完成报告：单文件夹视为一篇论文，完成后自动展示报告。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="classic-export-log"
+                      alt="就地导出日志"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 3 就地导出：运行日志显示报告副本写入论文所在文件夹，文件名为
+                      paper-ethical-review-&lt;时间戳&gt;.md。
+                    </figcaption>
+                  </figure>
+                </section>
+              </div>
+
+              <div
+                id="guide-panel-advanced"
+                class="guide-panel"
+                role="tabpanel"
+                aria-labelledby="guide-tab-advanced"
+                tabindex="0"
+                hidden
+              >
+                <section class="guide-section">
+                  <h3 class="guide-h3">适用场景</h3>
+                  <p class="guide-p">
+                    一次选择多篇论文批量审查：根目录下每篇论文一个子文件夹，每个子文件夹内平铺正文
+                    PDF 与 SI。
+                  </p>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">输入结构要求</h3>
+                  <p class="guide-p">批量根目录结构示例：</p>
+                  <pre class="guide-code"><code>D:\Downloads\batch\
+├─ paper-1\   main.pdf + supporting_information.pdf（即 SI）
+├─ paper-2\   ...
+└─ paper-3\   ...</code></pre>
+                  <ul class="guide-list">
+                    <li>
+                      根目录下每个子文件夹 = 一篇论文，子文件夹内平铺正文与 SI；
+                    </li>
+                    <li>根目录自身不要直接放 PDF，也不要混放散落文件；</li>
+                    <li>
+                      结构不符（同时直接含 PDF 与子文件夹）时会给出如下可操作指引并退出：
+                    </li>
+                  </ul>
+                  <p class="guide-warn" role="note">
+                    <span data-icon="alert" data-icon-size="14"></span>
+                    <span
+                      >混合结构报错（实测原文，退出码
+                      2）：目录中同时存在 PDF
+                      与子文件夹，无法判定结构。请改用以下两种结构之一：① 正文与 SI
+                      平铺放在同一目录（视为一篇论文）；②
+                      根目录下每篇论文一个子文件夹（批量审查，子文件夹内平铺正文与
+                      SI）。</span
+                    >
+                  </p>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">操作步骤</h3>
+                  <ol class="guide-list">
+                    <li>点击「选择文件夹」选择批量根目录（如 <code>D:\Downloads\batch</code>）；</li>
+                    <li>
+                      如需导出，勾选「审查完成后导出审查报告」：导出目录自动锁定为各篇论文所在文件夹；
+                    </li>
+                    <li>
+                      点击「开始审查」：右列上方出现四列汇总表——文件夹名称 / 审查状态 /
+                      显示报告 / 打开文件夹；「审查状态」实时镜像当前篇的进度文案；
+                    </li>
+                    <li>
+                      每篇完成后「显示报告」才可点击；批量模式不会自动刷新右栏报告区（默认提示「点击表格中的『显示报告』查看对应报告」），由你在表格中切换；
+                    </li>
+                    <li>
+                      「打开文件夹」随时可点，用系统文件管理器打开该篇源文件夹；底部进度带只显示当前正在审查篇的步骤（标题带论文名），全局结果由状态行「运行结束：成功
+                      X 篇，失败 Y 篇」承担。
+                    </li>
+                    <li>
+                      某篇失败或部分完成时仍保留在表格中并区分状态；部分完成篇会生成带「存在未覆盖页」标注的报告，失败详情见该报告审查局限。
+                    </li>
+                  </ol>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">导出与留底行为</h3>
+                  <p class="guide-p">导出落盘（实测产物示例，目录清单）：</p>
+                  <pre class="guide-code"><code>单文件输入 → 所选导出目录：
+  export-out\alpha-paper-ethical-review-20261230-211324.md
+
+批量根目录 → 各篇论文源文件夹内：
+  batch-run\paper-1\paper-ethical-review-20261230-211405.md
+  batch-run\paper-2\paper-ethical-review-20261230-211416.md
+  batch-run\paper-3\paper-ethical-review-20261230-211422.md</code></pre>
+                  <ul class="guide-list">
+                    <li>
+                      命名规则：单文件导出 <code>&lt;正文文件名&gt;-ethical-review-&lt;时间戳&gt;.md</code>；文件夹/批量就地导出
+                      <code>paper-ethical-review-&lt;时间戳&gt;.md</code>（同一秒重跑冲突时追加
+                      -2、-3）。
+                    </li>
+                    <li>
+                      <strong>仅导出审查报告副本</strong>：report.json 与 llm_raw.txt
+                      只留底、不导出；某篇导出失败不中断批量审查，该篇仍记成功并提示回退原因。
+                    </li>
+                    <li>
+                      <strong>留底三件套</strong>：每篇的 report.md / report.json /
+                      llm_raw.txt 自动留底到
+                      <code
+                        >%APPDATA%\paper-ethical-reviewer\reports\&lt;paper-id&gt;\</code
+                      >，与是否导出无关。
+                    </li>
+                  </ul>
+                </section>
+                <hr class="guide-divider" />
+                <section class="guide-section">
+                  <h3 class="guide-h3">界面演示（截图为演示数据）</h3>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="batch-running"
+                      alt="批量运行中的汇总表"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 1 批量运行中：右列上方汇总表（文件夹名称 / 审查状态 / 显示报告 /
+                      打开文件夹），未完成篇的「显示报告」禁用。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="batch-final"
+                      alt="批量终态汇总表"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 2 批量终态：成功、失败（本示例为 PDF 已加密无法读取）与部分完成（存在未覆盖页）三种状态，完成后不自动覆盖报告区。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="batch-report-p1"
+                      alt="显示 paper-1 报告"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 3 显示报告：点击 paper-1 行的「显示报告」后右栏展示该篇报告，选中行高亮。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="batch-report-p3"
+                      alt="切换到 paper-3 报告"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 4 切换报告：改点 paper-3 的「显示报告」，切换到部分审查报告（开头标注未覆盖页与遗漏风险）。
+                    </figcaption>
+                  </figure>
+                  <figure class="guide-figure">
+                    <img
+                      class="guide-shot"
+                      data-guide-shot="batch-open-folder"
+                      alt="打开文件夹日志"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <figcaption class="guide-caption">
+                      图 5 打开文件夹：点击「打开文件夹」后在运行日志记录已打开的源文件夹路径（演示环境为模拟记录）。
+                    </figcaption>
+                  </figure>
+                </section>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button
+              id="guide-close-footer-btn"
+              type="button"
+              class="btn btn--secondary"
+            >
               关闭
             </button>
           </div>

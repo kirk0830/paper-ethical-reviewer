@@ -1,4 +1,16 @@
 import './style.css';
+import guideBatchFolderLog from './assets/guide/12-batch-open-folder-log.png';
+import guideBatchFinal from './assets/guide/09-batch-final-table.png';
+import guideBatchReportP1 from './assets/guide/10-batch-report-paper1.png';
+import guideBatchReportP3 from './assets/guide/11-batch-report-paper3.png';
+import guideBatchRunning from './assets/guide/08-batch-running-table.png';
+import guideClassicExportLog from './assets/guide/07-classic-export-log.png';
+import guideClassicLocked from './assets/guide/05-classic-locked-export.png';
+import guideClassicReport from './assets/guide/06-classic-report.png';
+import guideSimpleExportLog from './assets/guide/04-simple-export-log.png';
+import guideSimpleInput from './assets/guide/01-simple-input-export.png';
+import guideSimpleReport from './assets/guide/03-simple-report.png';
+import guideSimpleRunning from './assets/guide/02-simple-running.png';
 import { invoke, listen, openDialog } from './bridge';
 import { icon, type IconName } from './icons';
 import { decorateReport, extractRisk, renderReport } from './markdown';
@@ -50,6 +62,7 @@ const globalStatusDot = byId<HTMLSpanElement>('global-status-dot');
 const globalStatusText = byId<HTMLSpanElement>('global-status-text');
 
 const themeToggle = byId<HTMLButtonElement>('theme-toggle');
+const guideBtn = byId<HTMLButtonElement>('guide-btn');
 const aboutBtn = byId<HTMLButtonElement>('about-btn');
 const settingsBtn = byId<HTMLButtonElement>('settings-btn');
 
@@ -206,6 +219,23 @@ const tutorialPanels: HTMLDivElement[] = [
   byId<HTMLDivElement>('tutorial-panel-forensics'),
 ];
 
+const guideModal = byId<HTMLDivElement>('guide-modal');
+const guideCard = guideModal.querySelector<HTMLDivElement>('.modal-card');
+const guideCloseBtn = byId<HTMLButtonElement>('guide-close-btn');
+const guideCloseFooterBtn = byId<HTMLButtonElement>('guide-close-footer-btn');
+const guideTablist = guideModal.querySelector<HTMLDivElement>('.guide-tabs');
+const guidePanelsEl = byId<HTMLDivElement>('guide-panels');
+const guideTabs: HTMLButtonElement[] = [
+  byId<HTMLButtonElement>('guide-tab-simple'),
+  byId<HTMLButtonElement>('guide-tab-classic'),
+  byId<HTMLButtonElement>('guide-tab-advanced'),
+];
+const guidePanels: HTMLDivElement[] = [
+  byId<HTMLDivElement>('guide-panel-simple'),
+  byId<HTMLDivElement>('guide-panel-classic'),
+  byId<HTMLDivElement>('guide-panel-advanced'),
+];
+
 const aboutModal = byId<HTMLDivElement>('about-modal');
 const aboutCard = aboutModal.querySelector<HTMLDivElement>('.modal-card');
 const aboutCloseBtn = byId<HTMLButtonElement>('about-close-btn');
@@ -248,6 +278,9 @@ let activeSettingsTab = 0;
 
 let tutorialOpener: HTMLElement | null = null;
 let activeTutorialTab = 0;
+
+let guideOpener: HTMLElement | null = null;
+let activeGuideTab = 0;
 
 let aboutOpener: HTMLElement | null = null;
 
@@ -2542,6 +2575,77 @@ function closeTutorial(): void {
   opener.focus();
 }
 
+// ---------- Usage guide modal ----------
+
+const GUIDE_SHOTS: Record<string, string> = {
+  'simple-input': guideSimpleInput,
+  'simple-running': guideSimpleRunning,
+  'simple-report': guideSimpleReport,
+  'simple-export-log': guideSimpleExportLog,
+  'classic-locked': guideClassicLocked,
+  'classic-report': guideClassicReport,
+  'classic-export-log': guideClassicExportLog,
+  'batch-running': guideBatchRunning,
+  'batch-final': guideBatchFinal,
+  'batch-report-p1': guideBatchReportP1,
+  'batch-report-p3': guideBatchReportP3,
+  'batch-open-folder': guideBatchFolderLog,
+};
+
+function mountGuideShots(): void {
+  const images =
+    guideModal.querySelectorAll<HTMLImageElement>('img[data-guide-shot]');
+  for (const image of images) {
+    const key = image.dataset.guideShot ?? '';
+    const src = GUIDE_SHOTS[key];
+    if (src !== undefined) {
+      image.src = src;
+    }
+  }
+}
+
+function activateGuideTab(index: number, focus = false): void {
+  const count = guideTabs.length;
+  const next = ((index % count) + count) % count;
+  activeGuideTab = next;
+  guideTabs.forEach((tab, tabIndex) => {
+    const active = tabIndex === next;
+    tab.classList.toggle('guide-tab--active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  guidePanels.forEach((panel, panelIndex) => {
+    panel.hidden = panelIndex !== next;
+  });
+  guidePanelsEl.scrollTop = 0;
+  if (focus) {
+    guideTabs[next].focus();
+  }
+}
+
+function openGuide(): void {
+  if (!guideModal.hidden) {
+    return;
+  }
+  guideOpener =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : guideBtn;
+  activateGuideTab(0);
+  guideModal.hidden = false;
+  guideTabs[activeGuideTab].focus();
+}
+
+function closeGuide(): void {
+  if (guideModal.hidden) {
+    return;
+  }
+  guideModal.hidden = true;
+  const opener = guideOpener ?? guideBtn;
+  guideOpener = null;
+  opener.focus();
+}
+
 // ---------- About modal ----------
 
 function openAbout(): void {
@@ -2738,6 +2842,58 @@ function wireEvents(): void {
     logStick = true;
     scrollBottomBtn.hidden = true;
     logPanel.focus();
+  });
+
+  guideBtn.addEventListener('click', () => {
+    openGuide();
+  });
+  guideCloseBtn.addEventListener('click', () => {
+    closeGuide();
+  });
+  guideCloseFooterBtn.addEventListener('click', () => {
+    closeGuide();
+  });
+  guideModal.addEventListener('click', (event) => {
+    if (event.target === guideModal) {
+      closeGuide();
+    }
+  });
+  guideModal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeGuide();
+      return;
+    }
+    if (guideCard !== null) {
+      trapFocus(guideCard, event);
+    }
+  });
+  guideTabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      activateGuideTab(index);
+    });
+  });
+  guideTablist?.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (
+      key !== 'ArrowLeft' &&
+      key !== 'ArrowRight' &&
+      key !== 'Home' &&
+      key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (key === 'Home') {
+      activateGuideTab(0, true);
+    } else if (key === 'End') {
+      activateGuideTab(guideTabs.length - 1, true);
+    } else if (key === 'ArrowLeft') {
+      activateGuideTab(activeGuideTab - 1, true);
+    } else {
+      activateGuideTab(activeGuideTab + 1, true);
+    }
   });
 
   aboutBtn.addEventListener('click', () => {
@@ -3022,10 +3178,13 @@ async function init(): Promise<void> {
   settingsCloseBtn.innerHTML = icon('x', 16);
   modelModalCloseBtn.innerHTML = icon('x', 16);
   tutorialCloseBtn.innerHTML = icon('x', 16);
+  guideCloseBtn.innerHTML = icon('x', 16);
   aboutCloseBtn.innerHTML = icon('x', 16);
   copyReportBtn.innerHTML = icon('copy', 16);
   updateApiKeyToggle();
+  mountGuideShots();
   activateTutorialTab(0);
+  activateGuideTab(0);
   activateSettingsTab(0);
   logEmpty.hidden = false;
   resetSteps('review');
