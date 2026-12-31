@@ -14,6 +14,7 @@
           <span class="brand__sub">学术论文伦理审查工作台</span>
         </div>
         <div class="topbar__actions">
+          <a id="update-link" href="#" hidden>有新版本可用</a>
           <button
             id="theme-toggle"
             type="button"
@@ -25,9 +26,6 @@
           </button>
           <button id="guide-btn" type="button" class="btn btn--secondary">
             <span data-icon="book"></span><span>使用向导</span>
-          </button>
-          <button id="about-btn" type="button" class="btn btn--secondary">
-            <span data-icon="brand"></span><span>关于</span>
           </button>
           <button id="settings-btn" type="button" class="btn btn--secondary">
             <span data-icon="gear"></span><span>设置</span>
@@ -383,6 +381,17 @@
                   tabindex="-1"
                 >
                   高级审查
+                </button>
+                <button
+                  id="settings-tab-about"
+                  type="button"
+                  class="settings-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="settings-panel-about"
+                  tabindex="-1"
+                >
+                  关于
                 </button>
               </nav>
               <div class="settings-panels">
@@ -867,6 +876,100 @@
                       LLM（需支持视觉），此处不含密钥（密钥走凭据管理器）。复现包写入
                       reports/&lt;paper-id&gt;/forensics/。
                     </p>
+                  </section>
+                </div>
+                <div
+                  id="settings-panel-about"
+                  class="settings-panel"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-about"
+                  tabindex="0"
+                  hidden
+                >
+                  <div class="about-head">
+                    <span
+                      class="about-logo"
+                      data-icon="brand"
+                      data-icon-size="28"
+                    ></span>
+                    <div class="about-head__text">
+                      <p class="about-name">
+                        <span>论文伦理审查</span>
+                        <span id="about-version" class="about-version"></span>
+                      </p>
+                      <p class="about-desc">
+                        面向科研人员的学术论文伦理审查工作台：本地抽取 PDF
+                        文本，结合云端 OCR 与大语言模型给出结构化审查报告。
+                      </p>
+                    </div>
+                  </div>
+                  <div class="about-sections">
+                    <div class="about-section">
+                      <p class="about-label">GitHub 仓库</p>
+                      <p class="about-text">
+                        <span class="tutorial-url"
+                          >https://github.com/kirk0830/paper-ethical-reviewer</span
+                        >
+                      </p>
+                    </div>
+                    <div class="about-section">
+                      <p class="about-label">问题反馈</p>
+                      <p class="about-text">
+                        发现 bug？欢迎到仓库 Issues 提交：<span
+                          class="tutorial-url"
+                          >https://github.com/kirk0830/paper-ethical-reviewer/issues</span
+                        >
+                      </p>
+                    </div>
+                    <div class="about-section">
+                      <p class="about-label">许可证</p>
+                      <p class="about-text">
+                        PolyForm Noncommercial 1.0.0（禁止商业使用）
+                      </p>
+                    </div>
+                    <div class="about-section">
+                      <p class="about-label">开发者</p>
+                      <p class="about-text about-credit">
+                        Developer: kirk0830 &lt;yike.huang@aliyun.com&gt;
+                      </p>
+                    </div>
+                  </div>
+                  <hr class="settings-divider" />
+                  <section
+                    class="form-section"
+                    aria-labelledby="update-section-label"
+                  >
+                    <div class="section-head">
+                      <h3 id="update-section-label" class="section-label">
+                        获取最新版本
+                      </h3>
+                    </div>
+                    <div class="update-row">
+                      <p id="latest-version-line" class="update-latest">
+                        最新版本：尚未检查
+                      </p>
+                      <button
+                        id="check-update-btn"
+                        type="button"
+                        class="btn btn--secondary btn--sm"
+                      >
+                        检查更新
+                      </button>
+                    </div>
+                    <div
+                      id="release-notes"
+                      class="prose release-notes"
+                      hidden
+                    ></div>
+                    <div class="update-download-row">
+                      <a
+                        id="download-release-link"
+                        href="#"
+                        class="update-download-link"
+                        hidden
+                        >前往下载页</a
+                      >
+                    </div>
                   </section>
                 </div>
               </div>
@@ -1743,74 +1846,6 @@
               type="button"
               class="btn btn--secondary"
             >
-              关闭
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div
-        id="about-modal"
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="about-title"
-        hidden
-      >
-        <div class="modal-card modal-card--narrow">
-          <div class="modal-header">
-            <h2 id="about-title" class="modal-title">关于</h2>
-            <button
-              id="about-close-btn"
-              type="button"
-              class="icon-btn"
-              aria-label="关闭关于"
-            ></button>
-          </div>
-          <div class="modal-body about-body">
-            <div class="about-head">
-              <span class="about-logo" data-icon="brand" data-icon-size="28"></span>
-              <div class="about-head__text">
-                <p class="about-name">
-                  <span>论文伦理审查</span>
-                  <span class="about-version">v0.1.2</span>
-                </p>
-                <p class="about-desc">
-                  面向科研人员的学术论文伦理审查工作台：本地抽取 PDF 文本，结合云端 OCR 与大语言模型给出结构化审查报告。
-                </p>
-              </div>
-            </div>
-            <div class="about-section">
-              <p class="about-label">GitHub 仓库</p>
-              <p class="about-text">
-                <span class="tutorial-url"
-                  >https://github.com/kirk0830/paper-ethical-reviewer</span
-                >
-              </p>
-            </div>
-            <div class="about-section">
-              <p class="about-label">问题反馈</p>
-              <p class="about-text">
-                发现 bug？欢迎到仓库 Issues 提交：<span class="tutorial-url"
-                  >https://github.com/kirk0830/paper-ethical-reviewer/issues</span
-                >
-              </p>
-            </div>
-            <div class="about-section">
-              <p class="about-label">许可证</p>
-              <p class="about-text">
-                PolyForm Noncommercial 1.0.0（禁止商业使用）
-              </p>
-            </div>
-            <div class="about-section">
-              <p class="about-label">开发者</p>
-              <p class="about-text about-credit">
-                Developer: kirk0830 &lt;yike.huang@aliyun.com&gt;
-              </p>
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button id="about-close-footer-btn" type="button" class="btn btn--secondary">
               关闭
             </button>
           </div>

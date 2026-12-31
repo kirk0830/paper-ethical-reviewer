@@ -169,6 +169,84 @@ fn open_folder(path: String) -> Result<(), String> {
     spawn_open_folder(&target)
 }
 
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+const ALLOWED_URL_PREFIX: &str = "https://github.com/kirk0830/paper-ethical-reviewer/";
+
+fn validate_open_url(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        return Err("链接不能为空".to_string());
+    }
+    if !raw.starts_with(ALLOWED_URL_PREFIX) {
+        return Err("不允许打开该链接".to_string());
+    }
+    if raw.chars().any(|ch| {
+        ch.is_whitespace()
+            || ch.is_control()
+            || matches!(
+                ch,
+                '"' | '\''
+                    | '`'
+                    | '$'
+                    | ';'
+                    | '&'
+                    | '|'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '^'
+                    | '%'
+                    | '!'
+                    | '*'
+                    | '?'
+                    | '{'
+                    | '}'
+                    | '['
+                    | ']'
+                    | '\\'
+                    | '~'
+                    | '#'
+            )
+    }) {
+        return Err("链接包含不允许的字符".to_string());
+    }
+    if raw[ALLOWED_URL_PREFIX.len()..].is_empty() {
+        return Err("不允许打开该链接".to_string());
+    }
+    Ok(raw.to_string())
+}
+
+#[cfg(windows)]
+fn spawn_open_url(url: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("explorer.exe");
+    command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.creation_flags(cli::CREATE_NO_WINDOW);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("打开链接失败：{err}"))
+}
+
+#[cfg(not(windows))]
+fn spawn_open_url(_url: &str) -> Result<(), String> {
+    Err("打开链接仅支持 Windows".to_string())
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let safe = validate_open_url(&url)?;
+    spawn_open_url(&safe)
+}
+
 fn validate_input(kind: &str, raw_path: &str) -> Result<PathBuf, String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
@@ -332,7 +410,9 @@ pub fn run() {
             read_report_markdown,
             path_kind,
             get_reports_dir,
-            open_folder
+            open_folder,
+            get_app_version,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -381,5 +461,34 @@ mod tests {
     fn get_reports_dir_points_to_appdata_reports() {
         let path = cli::reports_dir().expect("reports dir");
         assert!(path.ends_with("reports"));
+    }
+
+    #[test]
+    fn validate_open_url_accepts_release_and_compare_links() {
+        let release = "https://github.com/kirk0830/paper-ethical-reviewer/releases/tag/v0.1.3";
+        let compare =
+            "https://github.com/kirk0830/paper-ethical-reviewer/compare/v0.1.2...v0.1.3";
+        assert_eq!(validate_open_url(release).expect("release"), release);
+        assert_eq!(validate_open_url(compare).expect("compare"), compare);
+    }
+
+    #[test]
+    fn validate_open_url_rejects_disallowed_inputs() {
+        let cases = [
+            "",
+            "https://evil.example/releases/tag/v0.1.3",
+            "http://github.com/kirk0830/paper-ethical-reviewer/releases/tag/v0.1.3",
+            "javascript:alert(1)",
+            "https://github.com.evil.example/kirk0830/paper-ethical-reviewer/",
+            "https://github.com/kirk0830/paper-ethical-reviewer/ releases/tag/v0.1.3",
+            "https://github.com/kirk0830/paper-ethical-reviewer/\"releases",
+            "https://github.com/kirk0830/paper-ethical-reviewer/`releases`",
+            "https://github.com/kirk0830/paper-ethical-reviewer/",
+            "https://github.com/kirk0830/paper-ethical-reviewer/releases?a=1",
+            "https://github.com/kirk0830/paper-ethical-reviewer/releases;calc.exe",
+        ];
+        for case in cases {
+            assert!(validate_open_url(case).is_err(), "should reject: {case}");
+        }
     }
 }

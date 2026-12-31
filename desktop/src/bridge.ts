@@ -22,6 +22,16 @@ function useMock(): boolean {
   return import.meta.env.DEV && !('__TAURI_INTERNALS__' in window);
 }
 
+/**
+ * Reports whether the browser-preview mock bridge is active.
+ *
+ * Returns:
+ *   True in Vite dev preview without a Tauri runtime.
+ */
+export function isMockMode(): boolean {
+  return useMock();
+}
+
 async function loadMock(): Promise<MockModule> {
   if (mockModule !== null) {
     return mockModule;

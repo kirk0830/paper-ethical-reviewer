@@ -170,6 +170,27 @@ select {
   gap: var(--space-2);
 }
 
+#update-link {
+  margin-right: var(--space-1);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#update-link:hover {
+  color: var(--text);
+}
+
+#update-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(340px, 400px) 1fr;
@@ -2197,6 +2218,72 @@ select {
 .about-credit {
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.about-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ---------- Update section in About tab (ADR-0022, TASK-062) ---------- */
+
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.update-latest {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.release-notes {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.release-notes h2 {
+  margin-top: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.release-notes h3 {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.update-download-row {
+  display: flex;
+  align-items: center;
+}
+
+.update-download-link {
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.update-download-link:hover {
+  color: var(--accent-hover);
+}
+
+.update-download-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 /* ---------- Usage guide modal (ADR-0018, TASK-054) ---------- */

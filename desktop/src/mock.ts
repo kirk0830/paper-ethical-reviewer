@@ -36,6 +36,90 @@ const MOCK_FIRST_CACHE = URL_PARAMS.get('firstCache') === '1';
 const MOCK_BATCH = URL_PARAMS.get('mockBatch') === '1';
 const MOCK_EXPORT_MODE = URL_PARAMS.get('mockExport') ?? '';
 
+const MOCK_APP_VERSION = '0.1.2';
+const MOCK_REPO_URL = 'https://github.com/kirk0830/paper-ethical-reviewer';
+const ALLOWED_URL_PREFIX = 'https://github.com/kirk0830/paper-ethical-reviewer/';
+
+export type MockUpdateMode = 'available' | 'uptodate' | 'error';
+const MOCK_UPDATE_MODES: ReadonlyArray<MockUpdateMode> = [
+  'available',
+  'uptodate',
+  'error',
+];
+
+function parseUpdateMode(value: string | null): MockUpdateMode {
+  return MOCK_UPDATE_MODES.includes(value as MockUpdateMode)
+    ? (value as MockUpdateMode)
+    : 'uptodate';
+}
+
+let mockUpdateMode: MockUpdateMode = parseUpdateMode(
+  URL_PARAMS.get('mockUpdate'),
+);
+
+const MOCK_RELEASE_NOTE_AVAILABLE = `## 更新内容
+
+### 新增
+- 应用内检查更新：启动后自动感知新版本，顶栏提示「有新版本可用」
+- 设置新增「关于」选项卡，版本信息自动读取
+
+### 改进
+- 若干界面细节优化
+
+[查看完整变更说明](${MOCK_REPO_URL}/compare/v0.1.2...v0.1.3)
+[查看更新日志](CHANGELOG.md)`;
+
+const MOCK_RELEASE_NOTE_UPTODATE = `## 更新内容
+
+- 当前已是最新版本。
+
+[查看本次发布](${MOCK_REPO_URL}/releases/tag/v0.1.2)`;
+
+declare global {
+  interface Window {
+    __perMockUpdate?: { setMode: (mode: MockUpdateMode) => void };
+  }
+}
+
+window.__perMockUpdate = {
+  setMode: (mode: MockUpdateMode) => {
+    if (!MOCK_UPDATE_MODES.includes(mode)) {
+      return;
+    }
+    mockUpdateMode = mode;
+    log(`[模拟] 更新检查模式切换为：${mode}`);
+  },
+};
+
+/**
+ * Returns the mock latest-release payload for dev preview.
+ *
+ * Returns:
+ *   Deterministic release payload or a rejection in "error" mode.
+ */
+export async function mockFetchLatestRelease(): Promise<{
+  tagName: string;
+  body: string;
+  htmlUrl: string;
+}> {
+  await delay(300);
+  if (mockUpdateMode === 'error') {
+    throw new Error('更新检查失败（模拟）');
+  }
+  if (mockUpdateMode === 'available') {
+    return {
+      tagName: 'v0.1.3',
+      body: MOCK_RELEASE_NOTE_AVAILABLE,
+      htmlUrl: `${MOCK_REPO_URL}/releases/tag/v0.1.3`,
+    };
+  }
+  return {
+    tagName: 'v0.1.2',
+    body: MOCK_RELEASE_NOTE_UPTODATE,
+    htmlUrl: `${MOCK_REPO_URL}/releases/tag/v0.1.2`,
+  };
+}
+
 function defaultOcr(): OcrConfig {
   return {
     mode: 'auto',
@@ -1015,6 +1099,16 @@ export async function mockInvoke<T>(
       log('已收到取消请求，正在终止子进程');
       emit('run-event', { event: 'run_finished', ok: 0, failed: 0, cancelled: true });
       emit('run-exit', { kind: 'review', code: 130, cancelled: true });
+      return undefined as T;
+    }
+    case 'get_app_version':
+      return MOCK_APP_VERSION as T;
+    case 'open_url': {
+      const url = String(args?.url ?? '');
+      if (!url.startsWith(ALLOWED_URL_PREFIX)) {
+        throw new Error('不允许打开该链接');
+      }
+      log(`[模拟] 已在系统浏览器打开：${url}`);
       return undefined as T;
     }
     case 'read_report_markdown': {

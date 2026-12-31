@@ -1,6 +1,6 @@
 # TASK-062: 更新检查 + 关于并入设置选项卡 + 顶栏条件链接（ADR-0022）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：ADR-0022（Accepted）；TASK-052（设置选项卡）、TASK-032（关于模态，本卡移除其形态）
 - 派发对象：`computational-chemistry-researcher-bqiao`
 
@@ -46,3 +46,7 @@ cargo 基线+新增全过；build 零错误；grep `about-btn`/`about-modal` 在
 ## 交付报告格式
 
 scratch/TASK-062-delivery.md：改动清单（文件+要点）、cargo/build 门禁结果、七项走查证据与截图清单、三态模拟机制说明、文案审计、假设与待决。回复 ≤150 字。
+
+## 验收记录
+
+- [2026-12-31] 验收：通过。组长独立复跑：cargo test --lib 71 passed（基线 69+新增 2）、npm run build 零错误（dist 无 mock chunk）、ruff check/format 过、pytest 871 passed；grep about-btn/about-modal/openAbout/closeAbout 桌面源码零残留；关键代码核查：open_url 严格 allowlist+11 拒绝用例、get_app_version 动态版本、update.ts 10s 超时/semver 数值比较/会话缓存/fetcher 可注入、main.ts 链接→设置关于选项卡/启动静默检查/release note 锚点拦截转 open_url；截图 03 目检符合裁定布局（灰色下划线链接居夜晚模式左、无关于按钮、第五选项卡、全宽分割线、第一行左版本右按钮、note Markdown 渲染无徽章）；11 张截图与 walkthrough-out/copy-audit 证据齐全，新增文案零禁词。假设 1/2/3/4/6/10（error 态清空 note、uptodate 亦显示下载链接、状态行括注、严格大小写、相对锚点拒绝、.about-body 旧样式保留）合理采纳。提交：<hash>

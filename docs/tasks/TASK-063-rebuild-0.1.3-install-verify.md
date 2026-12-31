@@ -1,6 +1,6 @@
 # TASK-063: 版本号同步 0.1.3 + 重建装机 + 更新检查真实窗口验证
 
-- 状态：Pending
+- 状态：In Progress
 - 依赖：TASK-062 Accepted
 - 派发对象：`computational-chemistry-researcher-bqiao`
 

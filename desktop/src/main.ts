@@ -27,6 +27,12 @@ import {
   type Settings,
 } from './types';
 import { showToast, trapFocus } from './ui';
+import {
+  checkForUpdate,
+  getLocalVersion,
+  getUpdateState,
+  type UpdateResult,
+} from './update';
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -61,9 +67,9 @@ const homeModelHint = byId<HTMLParagraphElement>('home-model-hint');
 const globalStatusDot = byId<HTMLSpanElement>('global-status-dot');
 const globalStatusText = byId<HTMLSpanElement>('global-status-text');
 
+const updateLink = byId<HTMLAnchorElement>('update-link');
 const themeToggle = byId<HTMLButtonElement>('theme-toggle');
 const guideBtn = byId<HTMLButtonElement>('guide-btn');
-const aboutBtn = byId<HTMLButtonElement>('about-btn');
 const settingsBtn = byId<HTMLButtonElement>('settings-btn');
 
 const pathInput = byId<HTMLInputElement>('path-input');
@@ -128,13 +134,21 @@ const settingsTabs: HTMLButtonElement[] = [
   byId<HTMLButtonElement>('settings-tab-model'),
   byId<HTMLButtonElement>('settings-tab-ocr'),
   byId<HTMLButtonElement>('settings-tab-advanced'),
+  byId<HTMLButtonElement>('settings-tab-about'),
 ];
+const ABOUT_TAB_INDEX = settingsTabs.length - 1;
 const settingsPanels: HTMLDivElement[] = [
   byId<HTMLDivElement>('settings-panel-general'),
   byId<HTMLDivElement>('settings-panel-model'),
   byId<HTMLDivElement>('settings-panel-ocr'),
   byId<HTMLDivElement>('settings-panel-advanced'),
+  byId<HTMLDivElement>('settings-panel-about'),
 ];
+const aboutVersionEl = byId<HTMLSpanElement>('about-version');
+const latestVersionLine = byId<HTMLParagraphElement>('latest-version-line');
+const checkUpdateBtn = byId<HTMLButtonElement>('check-update-btn');
+const releaseNotesEl = byId<HTMLDivElement>('release-notes');
+const downloadReleaseLink = byId<HTMLAnchorElement>('download-release-link');
 const ocrModeSelect = byId<HTMLSelectElement>('ocr-mode-select');
 const ocrProviderSelect = byId<HTMLSelectElement>('ocr-provider-select');
 const ocrFallbackSelect = byId<HTMLSelectElement>('ocr-fallback-select');
@@ -236,13 +250,6 @@ const guidePanels: HTMLDivElement[] = [
   byId<HTMLDivElement>('guide-panel-advanced'),
 ];
 
-const aboutModal = byId<HTMLDivElement>('about-modal');
-const aboutCard = aboutModal.querySelector<HTMLDivElement>('.modal-card');
-const aboutCloseBtn = byId<HTMLButtonElement>('about-close-btn');
-const aboutCloseFooterBtn = byId<HTMLButtonElement>(
-  'about-close-footer-btn',
-);
-
 // ---------- State ----------
 
 let running = false;
@@ -281,8 +288,6 @@ let activeTutorialTab = 0;
 
 let guideOpener: HTMLElement | null = null;
 let activeGuideTab = 0;
-
-let aboutOpener: HTMLElement | null = null;
 
 let modalModels: ModelEntry[] = [];
 let modalSelectedModel = '';
@@ -2294,8 +2299,9 @@ function activateSettingsTab(index: number, focus = false): void {
   }
 }
 
-async function openSettings(): Promise<void> {
+async function openSettings(tabIndex = 0): Promise<void> {
   if (!settingsModal.hidden) {
+    activateSettingsTab(tabIndex);
     return;
   }
   hideSettingsError();
@@ -2308,13 +2314,17 @@ async function openSettings(): Promise<void> {
         settings.ocr.paddleocr.model.length > 0,
     );
     modelModal.hidden = true;
+    if (tabIndex === ABOUT_TAB_INDEX) {
+      void refreshAboutVersion();
+      renderUpdateUi(getUpdateState());
+    }
     settingsOpener =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : settingsBtn;
-    activateSettingsTab(0);
+    activateSettingsTab(tabIndex);
     settingsModal.hidden = false;
-    if (certLocked) {
+    if (certLocked && tabIndex === 0) {
       certUninstallBtn.focus();
     } else {
       settingsTabs[activeSettingsTab].focus();
@@ -2646,28 +2656,80 @@ function closeGuide(): void {
   opener.focus();
 }
 
-// ---------- About modal ----------
+// ---------- About tab & update check (ADR-0022) ----------
 
-function openAbout(): void {
-  if (!aboutModal.hidden) {
-    return;
+async function refreshAboutVersion(): Promise<void> {
+  try {
+    const version = await getLocalVersion();
+    aboutVersionEl.textContent = `v${version}`;
+  } catch (error) {
+    appendLog(`[错误] 读取版本失败：${errorMessage(error)}`);
   }
-  aboutOpener =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : aboutBtn;
-  aboutModal.hidden = false;
-  aboutCloseBtn.focus();
 }
 
-function closeAbout(): void {
-  if (aboutModal.hidden) {
+function renderUpdateUi(result: UpdateResult): void {
+  const checking = result.status === 'checking';
+  checkUpdateBtn.disabled = checking;
+  checkUpdateBtn.textContent = checking ? '检查中…' : '检查更新';
+  updateLink.hidden = result.status !== 'update-available';
+  const latest = result.latest;
+  switch (result.status) {
+    case 'idle':
+      latestVersionLine.textContent = '最新版本：尚未检查';
+      break;
+    case 'checking':
+      latestVersionLine.textContent = '检查中…';
+      break;
+    case 'uptodate':
+      latestVersionLine.textContent =
+        `最新版本：${latest?.version ?? '—'}（已是最新版本）`;
+      break;
+    case 'update-available':
+      latestVersionLine.textContent =
+        `最新版本：${latest?.version ?? '—'}（有新版本可用）`;
+      break;
+    case 'error':
+      latestVersionLine.textContent = '检查更新失败，请检查网络后重试';
+      break;
+  }
+  const settled =
+    latest !== null &&
+    (result.status === 'uptodate' || result.status === 'update-available');
+  if (settled && latest !== null) {
+    const notes = latest.notes.trim();
+    releaseNotesEl.innerHTML = notes.length > 0 ? renderReport(latest.notes) : '';
+    releaseNotesEl.hidden = notes.length === 0;
+    downloadReleaseLink.hidden = false;
+  } else if (result.status === 'error') {
+    releaseNotesEl.hidden = true;
+    releaseNotesEl.replaceChildren();
+    downloadReleaseLink.hidden = true;
+  }
+}
+
+function startUpdateCheck(force: boolean): void {
+  const pending = checkForUpdate({ force });
+  renderUpdateUi(getUpdateState());
+  void pending.then((result) => {
+    renderUpdateUi(result);
+  });
+}
+
+async function openExternalUrl(url: string): Promise<void> {
+  try {
+    await invoke<void>('open_url', { url });
+  } catch (error) {
+    showToast('无法打开该链接', 'error');
+    appendLog(`[错误] 打开链接失败：${errorMessage(error)}`);
+  }
+}
+
+function openDownloadPage(): void {
+  const latest = getUpdateState().latest;
+  if (latest === null) {
     return;
   }
-  aboutModal.hidden = true;
-  const opener = aboutOpener ?? aboutBtn;
-  aboutOpener = null;
-  opener.focus();
+  void openExternalUrl(latest.htmlUrl);
 }
 
 // ---------- Event wiring ----------
@@ -2896,30 +2958,25 @@ function wireEvents(): void {
     }
   });
 
-  aboutBtn.addEventListener('click', () => {
-    openAbout();
+  updateLink.addEventListener('click', (event) => {
+    event.preventDefault();
+    void openSettings(ABOUT_TAB_INDEX);
   });
-  aboutCloseBtn.addEventListener('click', () => {
-    closeAbout();
+  checkUpdateBtn.addEventListener('click', () => {
+    startUpdateCheck(true);
   });
-  aboutCloseFooterBtn.addEventListener('click', () => {
-    closeAbout();
+  downloadReleaseLink.addEventListener('click', (event) => {
+    event.preventDefault();
+    openDownloadPage();
   });
-  aboutModal.addEventListener('click', (event) => {
-    if (event.target === aboutModal) {
-      closeAbout();
-    }
-  });
-  aboutModal.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeAbout();
+  releaseNotesEl.addEventListener('click', (event) => {
+    const anchor =
+      event.target instanceof Element ? event.target.closest('a') : null;
+    if (anchor === null) {
       return;
     }
-    if (aboutCard !== null) {
-      trapFocus(aboutCard, event);
-    }
+    event.preventDefault();
+    void openExternalUrl(anchor.getAttribute('href') ?? '');
   });
 
   settingsBtn.addEventListener('click', () => {
@@ -3179,7 +3236,6 @@ async function init(): Promise<void> {
   modelModalCloseBtn.innerHTML = icon('x', 16);
   tutorialCloseBtn.innerHTML = icon('x', 16);
   guideCloseBtn.innerHTML = icon('x', 16);
-  aboutCloseBtn.innerHTML = icon('x', 16);
   copyReportBtn.innerHTML = icon('copy', 16);
   updateApiKeyToggle();
   mountGuideShots();
@@ -3203,6 +3259,9 @@ async function init(): Promise<void> {
   renderExportControls();
   void refreshPathKind();
   promptCacheDirIfNeeded();
+  void refreshAboutVersion();
+  renderUpdateUi(getUpdateState());
+  startUpdateCheck(false);
 }
 
 void init().catch((error: unknown) => {
