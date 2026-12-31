@@ -1,6 +1,6 @@
 # TASK-063: 版本号同步 0.1.3 + 重建装机 + 更新检查真实窗口验证
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：TASK-062 Accepted
 - 派发对象：`computational-chemistry-researcher-bqiao`
 
@@ -53,3 +53,7 @@
 ## 交付报告格式
 
 scratch/TASK-063-delivery.md：版本同步清单与 grep 证据、构建/装机取证、七项窗口验证与截图清单、CLI 冒烟证据、settings 还原证据、假设与待决。回复 ≤150 字。
+
+## 验收记录
+
+- [2026-12-31] 验收：通过。组长独立复跑：cargo 71 passed、npm build 零错误、pytest 871 passed、ruff 过；独立三件套取证 0.1.3（注册表 DisplayVersion、主程序 FileVersion、安装目录 sidecar --version）；独立 grep 0.1.2 残留仅 mock.ts dev 演示数据与 lib.rs 单测 URL 夹具（合理保留，假设 1 采纳）；截图 gui-05 目检负向路径符合裁定（顶栏三按钮无链接、关于 v0.1.3 动态、「最新版本：0.1.2（已是最新版本）」+ v0.1.2 note Markdown 渲染、分割线全宽、第一行左版本右按钮）；settings.dat 还原 sha 一致；CLI 冒烟 exit 0、calls=1、无抢救；密钥扫描 0 命中。假设 3（/S 须 PowerShell 防 MSYS 路径转换）合理采纳。提交：<hash>

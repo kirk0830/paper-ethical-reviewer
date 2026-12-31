@@ -1,6 +1,6 @@
 [package]
 name = "paper-ethical-reviewer"
-version = "0.1.2"
+version = "0.1.3"
 description = "论文伦理审查桌面壳"
 authors = ["paper-ethical-reviewer contributors"]
 edition = "2021"

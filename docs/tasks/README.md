@@ -89,6 +89,6 @@
 | [TASK-060](TASK-060-user-facing-copy-sanitize.md) | 用户可见文案去内部化：max_tokens 帮助重写+泄露审计（用户纠正） | TASK-056、054 | Accepted |
 | [TASK-061](TASK-061-release-0.1.2-push-tag-ci.md) | 0.1.2 公开发布：push+tag+CI Release 核验+装机对齐（用户授权；证书不进公开渠道） | TASK-059 | Accepted |
 | [TASK-062](TASK-062-update-check-about-tab.md) | 更新检查 + 关于并入设置选项卡 + 顶栏条件链接（ADR-0022） | ADR-0022 | Accepted |
-| [TASK-063](TASK-063-rebuild-0.1.3-install-verify.md) | 版本号同步 0.1.3 + 重建装机 + 更新检查真实窗口验证（负向路径） | TASK-062 | In Progress |
+| [TASK-063](TASK-063-rebuild-0.1.3-install-verify.md) | 版本号同步 0.1.3 + 重建装机 + 更新检查真实窗口验证（负向路径） | TASK-062 | Accepted |
 | [TASK-064](TASK-064-release-0.1.3-push-tag-ci.md) | 0.1.3 公开发布：push+tag+CI Release + 正向更新验证（用户授权） | TASK-063 | Pending |
 
