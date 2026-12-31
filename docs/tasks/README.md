@@ -90,5 +90,6 @@
 | [TASK-061](TASK-061-release-0.1.2-push-tag-ci.md) | 0.1.2 公开发布：push+tag+CI Release 核验+装机对齐（用户授权；证书不进公开渠道） | TASK-059 | Accepted |
 | [TASK-062](TASK-062-update-check-about-tab.md) | 更新检查 + 关于并入设置选项卡 + 顶栏条件链接（ADR-0022） | ADR-0022 | Accepted |
 | [TASK-063](TASK-063-rebuild-0.1.3-install-verify.md) | 版本号同步 0.1.3 + 重建装机 + 更新检查真实窗口验证（负向路径） | TASK-062 | Accepted |
-| [TASK-064](TASK-064-release-0.1.3-push-tag-ci.md) | 0.1.3 公开发布：push+tag+CI Release + 正向更新验证（用户授权） | TASK-063 | Pending |
+| [TASK-064](TASK-064-release-0.1.3-push-tag-ci.md) | 0.1.3 公开发布：push+tag+CI Release + 正向更新验证（用户授权） | TASK-065 | Pending |
+| [TASK-065](TASK-065-version-single-source-rebuild.md) | 版本号单源化重构 + 重建装机复验（ADR-0023，0.1.3 带单源出门） | ADR-0023 | In Progress |
 

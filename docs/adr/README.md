@@ -41,3 +41,4 @@ ADr 记录对架构、技术选型或对外行为有长期影响的决定。每�
 | [0020](0020-single-nested-lift-salvage-cause.md) | single 模式嵌套上移与抢救原因标注区分（length/structure） | Accepted | 2026-12-30 |
 | [0021](0021-llm-boundary-contract-unified-ingest.md) | LLM 输出边界契约：json_schema 生产端强制优先 + 摄入统一归一化→校验 | Accepted | 2026-12-30 |
 | [0022](0022-update-check-about-in-settings.md) | 更新检查（GitHub releases/latest）、关于并入设置选项卡、顶栏条件链接 | Accepted | 2026-12-31 |
+| [0023](0023-version-single-source.md) | 版本号单一真相源（__version__）+ 派生同步 + 一致性门禁 | Accepted | 2026-12-31 |
