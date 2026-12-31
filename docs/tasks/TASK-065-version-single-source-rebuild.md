@@ -1,6 +1,6 @@
 # TASK-065: 版本号单源化重构 + 重建装机复验（ADR-0023，0.1.3 带单源出门）
 
-- 状态：In Progress
+- 状态：Accepted
 - 依赖：ADR-0023（Accepted）；TASK-063（其构建产物由本卡重建取代）
 - 派发对象：`computational-chemistry-researcher-bqiao`
 - 授权：用户 2026-12-31 裁定「现在插卡，0.1.3 带单源出门」+「输入提示去版本化」
@@ -45,3 +45,7 @@
 ## 交付报告格式
 
 scratch/TASK-065-delivery.md：单源改动清单、editable/CLI 版本解析实测、sync 幂等证据、门禁自证记录、门禁结果、重建/装机取证（含路径形式解析证明）、负向窗口与去版本化提示截图清单、settings 还原、冒烟证据、假设与待决。回复 ≤150 字。
+
+## 验收记录
+
+- [2026-12-31] 验收：通过。组长独立复跑：cargo 71 passed、pytest 880 passed（871+9 门禁）、ruff check+format（90 files）、npm build 零错误；独立三件套取证 0.1.3；独立实测 importlib.metadata 与 paper-review --version 均 0.1.3（hatchling dynamic 解析生效）；sync-version 连跑两次 unchanged 且派生文件 git diff 空（幂等）；组长独立门禁自证：扰动 package.json→2 failed→还原 sha 一致→9 passed；单源六项改动逐一核查（pyproject dynamic+hatch path、tauri.conf "../package.json"、test 去字面量、提示去版本化、sync 脚本+pixi task、门禁单测）；截图 gui-01 目检顶栏三按钮无链接+去版本化提示；子代理受控实验证明路径形式真实解析（package.json 0.1.4→安装包 0.1.4 而 exe VersionInfo 取 Cargo.toml 0.1.3；sync 同源写两处保持锁定，假设 1 采纳）；settings.dat 还原 sha 一致；冒烟 exit 0、calls=1、无抢救；密钥扫描 0 命中。假设 2（检查中瞬时态未截到，062 dev 走查已覆盖）合理采纳。提交：<hash>

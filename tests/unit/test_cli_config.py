@@ -31,7 +31,7 @@ def test_version() -> None:
     """--version 输出当前版本号。"""
     result = runner.invoke(cli.app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == __version__ == "0.1.3"
+    assert result.stdout.strip() == __version__
 
 
 def test_config_set_success(tmp_path: Path) -> None:

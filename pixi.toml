@@ -28,3 +28,4 @@ default = { features = ["dev"] }
 ruff = "ruff"
 pytest = "pytest"
 paper-review = "paper-review"
+sync-version = "python scripts/sync_version.py"

@@ -1,6 +1,6 @@
 # TASK-064: 0.1.3 公开发布（push + tag + CI Release + 正向更新验证）
 
-- 状态：Pending
+- 状态：In Progress
 - 依赖：TASK-065 Accepted（单源化重构与重建复验取代 063 产物）；TASK-061（0.1.2 发布范本）
 - 派发对象：`computational-chemistry-researcher-bqiao`
 - 授权：用户 2026-12-31 裁定「0.1.3 验收后立即 push+tag+Release」
